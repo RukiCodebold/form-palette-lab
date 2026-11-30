@@ -60,7 +60,20 @@
   #results div:hover { background: var(--sel); }
   .help { font-size: 12px; color: var(--dim); }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
-  .view3d { margin-top: 10px; }
+  .col { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 40px; }
+  .panel { min-width: 0; }
+  .panel[data-p="tex"] { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .panel[data-p="tex"] .view { background: var(--bg); }
+  .phead { margin: 0 0 6px; }
+  .mover { cursor: grab; color: var(--dim); font-size: 16px; line-height: 1; padding: 2px 4px; border-radius: 4px; touch-action: none; user-select: none; }
+  .mover:hover { color: var(--accent); background: var(--panel2); }
+  .panel.moving { position: fixed; z-index: 50; opacity: .88; pointer-events: none; box-shadow: 0 10px 40px #000a; }
+  .placeholder { border: 2px dashed var(--accent); border-radius: 8px; background: #b2a0f010; }
+  main.dragging .col { outline: 1px dashed var(--line); outline-offset: 4px; border-radius: 8px; min-height: 120px; }
+  main.noRight:not(.dragging) { grid-template-columns: minmax(0, 1fr); }
+  main.noRight:not(.dragging) #split, main.noRight:not(.dragging) #colR { display: none; }
+  main.noLeft:not(.dragging) { grid-template-columns: minmax(0, 1fr); }
+  main.noLeft:not(.dragging) #split, main.noLeft:not(.dragging) #colL { display: none; }
   .view3d canvas { width: 100%; height: var(--h3d, 440px); display: block; background: radial-gradient(ellipse at 50% 70%, #3a3647, #1c1a23); border-radius: 6px; touch-action: none; cursor: grab; }
   .view3d canvas:active { cursor: grabbing; }
   .hold { user-select: none; -webkit-user-select: none; touch-action: none; }
@@ -100,18 +113,22 @@
     <div id="results"></div>
   </span>
   <span id="texName" class="dim"></span>
+  <button id="resetLayout" style="margin-left:auto" title="Put the panels and sizes back the way they started">Reset layout</button>
 </header>
 
-<main>
-  <section>
-    <div class="views">
-      <div class="view"><div class="label"><span>Original</span><span id="sizeInfo"></span></div><canvas id="cOrig" class="big" width="384" height="384"></canvas></div>
-      <div class="view"><div class="label"><span>Recoloured</span><span><label title="Draw the glowing layers (eyes and the like) on top of both pictures"><input type="checkbox" id="showLayers" checked> glowing layers</label> <label><input type="checkbox" id="showGroups"> show groups</label></span></div><canvas id="cNew" class="big" width="384" height="384"></canvas></div>
+<main id="main">
+  <div id="colL" class="col">
+    <div class="panel" data-p="tex">
+      <div class="row phead"><span class="mover" title="Drag to move this panel">⠿</span><b>Textures</b></div>
+      <div class="views">
+        <div class="view"><div class="label"><span>Original</span><span id="sizeInfo"></span></div><canvas id="cOrig" class="big" width="384" height="384"></canvas></div>
+        <div class="view"><div class="label"><span>Recoloured</span><span><label title="Draw the glowing layers (eyes and the like) on top of both pictures"><input type="checkbox" id="showLayers" checked> glowing layers</label> <label><input type="checkbox" id="showGroups"> show groups</label></span></div><canvas id="cNew" class="big" width="384" height="384"></canvas></div>
+      </div>
+      <div class="grip" data-var="--tex" data-min="200" data-max="1200" title="Drag to resize the pictures (double-click to reset)"></div>
     </div>
-    <div class="grip" data-var="--tex" data-min="200" data-max="1200" data-scale="1" title="Drag to resize the pictures (double-click to reset)"></div>
-    <div class="view view3d empty">
+    <div class="panel view view3d empty" data-p="3d">
       <div class="row">
-        <b>3D</b>
+        <span class="mover" title="Drag to move this panel">⠿</span><b>3D</b>
         <select id="pose" title="Pose"></select>
         <button id="play">Pause</button>
         <button id="holdOrig" class="hold" title="Hold to see the original colours">Hold for original</button>
@@ -120,42 +137,47 @@
         <span id="modelInfo" class="dim"></span>
       </div>
       <canvas id="c3d"></canvas>
-      <div class="grip" data-var="--h3d" data-min="240" data-max="2000" data-scale="1" title="Drag to make the 3D view taller or shorter (double-click to reset)"></div>
+      <div class="grip" data-var="--h3d" data-min="240" data-max="2000" title="Drag to make the 3D view taller or shorter (double-click to reset)"></div>
       <div class="help">Drag to turn · scroll or pinch to zoom · double-click to reset</div>
     </div>
-    <div class="view" style="margin-top:10px">
-      <div class="row"><b>Colour groups</b><span class="dim">biggest first · click one (or click the picture) to add it to the selected rule</span></div>
+    <div class="panel view" data-p="groups">
+      <div class="row"><span class="mover" title="Drag to move this panel">⠿</span><b>Colour groups</b><span class="dim">biggest first · click one (or click the picture) to add it to the selected rule</span></div>
       <div class="row">Groups <input id="k" type="number" min="2" max="8" value="6" style="width:52px">
         <label><input type="checkbox" id="showSel" checked> highlight what the selected rule affects</label></div>
       <div id="groups" class="groups"></div>
     </div>
-    <div class="row" style="margin-top:10px">
-      <button id="savePng" disabled>Save texture</button>
-      <button id="addPack" disabled>Add to pack</button>
-      <button id="dlPack" disabled>Download pack (0)</button>
-      <button id="batch" disabled>Batch to pack…</button>
-      <button id="saveRules">Save rules</button>
-      <label class="filebtn">Load rules<input id="loadRules" type="file" accept=".json" hidden></label>
+    <div class="panel view" data-p="actions">
+      <div class="row">
+        <span class="mover" title="Drag to move this panel">⠿</span>
+        <button id="savePng" disabled>Save texture</button>
+        <button id="addPack" disabled>Add to pack</button>
+        <button id="dlPack" disabled>Download pack (0)</button>
+        <button id="batch" disabled>Batch to pack…</button>
+        <button id="saveRules">Save rules</button>
+        <label class="filebtn">Load rules<input id="loadRules" type="file" accept=".json" hidden></label>
+      </div>
+      <div id="status" class="status"></div>
     </div>
-    <div id="status" class="status"></div>
-  </section>
-  <div id="split" class="splitter" title="Drag to resize the rules panel (double-click to reset)"></div>
-  <aside class="side">
-    <div class="row"><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
-    <div class="row">Start from
-      <select id="preset"></select>
-      <button id="usePreset">Load preset</button>
-    </div>
-    <ul id="ruleList" class="rules"></ul>
-    <div class="row">
-      <button id="rAdd">Add</button><button id="rCopy">Copy</button><button id="rDel">Delete</button>
-      <button id="rUp">Up</button><button id="rDown">Down</button><button id="rToggle">On / off</button>
-    </div>
-    <div id="editor"></div>
-    <p class="help">The 3D model, poses, and animations come from Cobblemon's own files. Looking around, blinking, and other extras aren't played.</p>
-    <p class="help">Rules choose pixels by how they <i>originally</i> looked, so “group 2” always means the same part even after a rule above has recoloured it.
-      Nothing you open leaves your computer: the jar is read right here in the browser.</p>
-  </aside>
+  </div>
+  <div id="split" class="splitter" title="Drag to resize the right column (double-click to reset)"></div>
+  <div id="colR" class="col">
+    <aside class="side panel" data-p="rules">
+      <div class="row"><span class="mover" title="Drag to move this panel">⠿</span><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
+      <div class="row">Start from
+        <select id="preset"></select>
+        <button id="usePreset">Load preset</button>
+      </div>
+      <ul id="ruleList" class="rules"></ul>
+      <div class="row">
+        <button id="rAdd">Add</button><button id="rCopy">Copy</button><button id="rDel">Delete</button>
+        <button id="rUp">Up</button><button id="rDown">Down</button><button id="rToggle">On / off</button>
+      </div>
+      <div id="editor"></div>
+      <p class="help">The 3D model, poses, and animations come from Cobblemon's own files. Looking around, blinking, and other extras aren't played.</p>
+      <p class="help">Rules choose pixels by how they <i>originally</i> looked, so “group 2” always means the same part even after a rule above has recoloured it.
+        Nothing you open leaves your computer: the jar is read right here in the browser.</p>
+    </aside>
+  </div>
 </main>
 
 <dialog id="batchDlg">
@@ -951,6 +973,60 @@ for (const g of document.querySelectorAll(".grip")) {
   g.ondblclick = () => { layout[v] = LAYOUT[v]; applyLayout(true); };
 }
 new ResizeObserver(() => render()).observe($("cOrig"));
+
+// ---- moving panels: drag a panel's ⠿ to another spot, in either column (remembered)
+const DEFAULT_PANELS = { L: ["tex", "3d", "groups", "actions"], R: ["rules"] };
+const panelEl = id => document.querySelector(`.panel[data-p="${id}"]`);
+function columnsState() {
+  const m = $("main");
+  m.classList.toggle("noRight", !$("colR").children.length);
+  m.classList.toggle("noLeft", !$("colL").children.length);
+}
+function savePanels() {
+  const ids = c => [...c.querySelectorAll(":scope > .panel")].map(p => p.dataset.p);
+  try { localStorage.setItem("fpl-panels", JSON.stringify({ L: ids($("colL")), R: ids($("colR")) })); } catch { }
+}
+function placePanels(order) {
+  const seen = new Set();
+  for (const [col, ids] of [["colL", order.L || []], ["colR", order.R || []]])
+    for (const id of ids) { const p = panelEl(id); if (p && !seen.has(id)) { $(col).append(p); seen.add(id); } }
+  for (const [col, ids] of [["colL", DEFAULT_PANELS.L], ["colR", DEFAULT_PANELS.R]])
+    for (const id of ids) if (!seen.has(id)) $(col).append(panelEl(id));      // any panel added in a later version
+  columnsState();
+}
+try { placePanels(JSON.parse(localStorage.getItem("fpl-panels") || "null") || DEFAULT_PANELS); } catch { placePanels(DEFAULT_PANELS); }
+
+for (const mover of document.querySelectorAll(".mover")) mover.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  const panel = mover.closest(".panel"), r = panel.getBoundingClientRect(), main = $("main");
+  const ph = document.createElement("div"); ph.className = "placeholder"; ph.style.height = Math.min(r.height, 220) + "px";
+  panel.before(ph);
+  main.classList.add("dragging");
+  Object.assign(panel.style, { width: r.width + "px", left: r.left + "px", top: r.top + "px" });
+  panel.classList.add("moving");
+  const dx = e.clientX - r.left, dy = e.clientY - r.top;
+  mover.setPointerCapture(e.pointerId);
+  const move = ev => {
+    panel.style.left = ev.clientX - dx + "px"; panel.style.top = ev.clientY - dy + "px";
+    let col = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".col");
+    if (!col) { const sr = $("split").getBoundingClientRect(); col = ev.clientX < sr.left + sr.width / 2 ? $("colL") : $("colR"); }
+    const others = [...col.children].filter(c => c !== ph && c !== panel);
+    const before = others.find(c => { const b = c.getBoundingClientRect(); return ev.clientY < b.top + b.height / 2; });
+    if (before) col.insertBefore(ph, before); else col.append(ph);
+    // scroll the page when dragging near the top or bottom
+    if (ev.clientY < 40) window.scrollBy(0, -20); else if (ev.clientY > window.innerHeight - 40) window.scrollBy(0, 20);
+  };
+  const up = () => {
+    mover.removeEventListener("pointermove", move); mover.removeEventListener("pointerup", up); mover.removeEventListener("pointercancel", up);
+    ph.replaceWith(panel); panel.classList.remove("moving"); panel.style.cssText = "";
+    main.classList.remove("dragging"); columnsState(); savePanels(); render();
+  };
+  mover.addEventListener("pointermove", move); mover.addEventListener("pointerup", up); mover.addEventListener("pointercancel", up);
+});
+$("resetLayout").onclick = () => {
+  try { localStorage.removeItem("fpl-panels"); localStorage.removeItem("fpl-layout"); } catch { }
+  placePanels(DEFAULT_PANELS); Object.assign(layout, LAYOUT); applyLayout(true);
+};
 applyLayout(false);
 
 try {
@@ -960,6 +1036,6 @@ try {
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261130d"></script>
+<script src="view3d.js?v=20261130e"></script>
 </body>
 </html>
