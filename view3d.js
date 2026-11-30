@@ -134,7 +134,7 @@ const View3D = (() => {
           const model = v.model || first.model, poser = v.poser || first.poser;
           if (!model) continue;
           const layers = (v.layers || first.layers || []).filter(l => typeof l.texture === "string");
-          const entry = { model, poser, layers, aspects: v.aspects || [], root: rootOf(p), texture: typeof v.texture === "string" ? v.texture : first.texture };
+          const entry = { species: d.species, model, poser, layers, aspects: v.aspects || [], root: rootOf(p), texture: typeof v.texture === "string" ? v.texture : first.texture };
           if (typeof v.texture === "string") add(idx.textures, v.texture, entry);
           for (const l of v.layers || []) if (typeof l.texture === "string") add(idx.textures, l.texture, { ...entry, layer: true });
         }
@@ -408,7 +408,7 @@ const View3D = (() => {
       if (l.texFor !== state.tex || l.k !== state.tex.k) {
         l.tex = new Texture(l.img.data, l.img.width, l.img.height, state.tex.k, state.tex); l.texFor = state.tex; l.k = state.tex.k;
       }
-      out.push({ layer: l, path: l.path, bytes: applyRules(l.tex, state.rules), w: l.img.width, h: l.img.height });
+      out.push({ layer: l, path: l.path, bytes: applyRules(l.tex, effective()), w: l.img.width, h: l.img.height });
     }
     return out;
   }
@@ -481,6 +481,15 @@ const View3D = (() => {
         orig: layerTex.map(l => ({ bytes: l.img.data, w: l.img.width, h: l.img.height })),
         now: on ? res.map(l => ({ bytes: l.bytes, w: l.w, h: l.h })) : layerTex.map(l => ({ bytes: l.img.data, w: l.img.width, h: l.img.height })),
       };
+    },
+    /** Which Pokémon a texture belongs to (e.g. "cobblemon:trevenant"), for per-Pokémon exceptions. */
+    async speciesOf(path) {
+      if (zip) {
+        try { await index(); const e = (idx.textures.get(keyOf(path)) || []).find(x => x.species); if (e) return e.species; } catch { }
+      }
+      const m = /textures\/pokemon\/(?:\d+_)?([^/]+)\//.exec(path);
+      if (m) return (path.includes("assets/") ? keyOf(path).split(":")[0] : "cobblemon") + ":" + m[1];
+      return "file:" + path.split("/").pop().replace(/\.png$/i, "");
     },
     /** The recoloured extra layers, for the pack. Empty if "recolour glowing layers" is off. */
     layerResults() { return layerResults(); },

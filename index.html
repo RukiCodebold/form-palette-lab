@@ -37,6 +37,7 @@
   .rules li { padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #2c2936; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rules li.on { background: var(--sel); }
   .rules li.off { color: var(--dim); text-decoration: line-through; }
+  .rules li .tag { color: var(--accent2); font-size: 12px; text-decoration: none; display: inline-block; }
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
   fieldset { min-width: 0; }
   input[type=range] { min-width: 0; width: 100%; }
@@ -164,6 +165,9 @@
     <aside class="side panel" data-p="rules">
       <div class="row"><span class="mover" title="Drag to move this panel">⠿</span><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
       <div class="row">Palette name <input id="palName" type="text" placeholder="e.g. Eclipse" style="flex:1; min-width:140px" maxlength="60"></div>
+      <div class="row" title="Changes in 'just this Pokémon' mode are saved as exceptions for that Pokémon only">Editing
+        <select id="scope"><option value="all">all Pokémon</option><option value="one" disabled>just this Pokémon</option></select>
+        <span id="scopeHint" class="dim"></span></div>
       <div class="row">Start from
         <select id="preset"></select>
         <button id="usePreset">Load preset</button>
@@ -173,6 +177,7 @@
         <button id="rAdd">Add</button><button id="rCopy">Copy</button><button id="rDel">Delete</button>
         <button id="rUp">Up</button><button id="rDown">Down</button><button id="rToggle">On / off</button>
       </div>
+      <div id="exList" class="help"></div>
       <div id="editor"></div>
       <p class="help">The 3D model, poses, and animations come from Cobblemon's own files. Looking around, blinking, and other extras aren't played.</p>
       <p class="help">Rules choose pixels by how they <i>originally</i> looked, so “group 2” always means the same part even after a rule above has recoloured it.
@@ -350,7 +355,7 @@ class Texture {
 }
 
 function newRule(action = "paint") {
-  return { on: true, layer: "both", groups: [], vivid: false, tolerance: 0, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
+  return { id: Math.random().toString(36).slice(2, 9), on: true, layer: "both", groups: [], vivid: false, tolerance: 0, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
     action, colour: "#5c8ce6", shading: 100, detail: 100, degrees: 120, amount: 50, order: "brg", stops: [[0, "#202040"], [100, "#f0f0ff"]], strength: 100 };
 }
 const PRESETS = {
@@ -579,7 +584,7 @@ function makeZip(files) {
 
 const $ = id => document.getElementById(id);
 const slug = s => (s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-const state = { name: "", src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
+const state = { name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
 
 function status(t) { $("status").textContent = t; }
 
@@ -710,12 +715,13 @@ async function load(path) {
   try {
     const img = await decode(await state.src.read(path));
     state.path = path;
+    state.species = await View3D.speciesOf(path);
     state.tex = new Texture(img.data, img.width, img.height, +$("k").value);
     state.hiGroup = null;
     $("texName").textContent = path.split("/").pop();
     $("sizeInfo").textContent = `${img.width}×${img.height}`;
     ["savePng", "addPack", "batch"].forEach(id => $(id).disabled = false);
-    drawGroups(); render();
+    refresh();
     status("");
     View3D.show(path);
   } catch (e) { status("Couldn't open that texture: " + e.message); }
@@ -751,8 +757,9 @@ function render() {
     for (let i = 0; i < t.n; i++) { orig[i * 4] = t.r[i] * 255; orig[i * 4 + 1] = t.g[i] * 255; orig[i * 4 + 2] = t.b[i] * 255; orig[i * 4 + 3] = t.a[i]; }
     let ov = null;
     if (state.hiGroup !== null) ov = t.idx.filter(i => t.groups[i] === state.hiGroup);
-    else if ($("showSel").checked && state.rules.length) ov = selectedBy(t, state.rules, state.cur);
-    state.result = applyRules(t, state.rules);
+    const rules = effective();
+    if (state.hiGroup === null && $("showSel").checked && rules.length) ov = selectedBy(t, rules, state.cur);
+    state.result = applyRules(t, rules);
     const lay = View3D.texture(state.result, t.w, t.h), withLayers = $("showLayers").checked && !$("showGroups").checked;
     paint($("cOrig"), orig, ov, withLayers ? lay.orig : null);
     paint($("cNew"), $("showGroups").checked ? groupBytes(t) : state.result, null, withLayers ? lay.now : null);
@@ -761,7 +768,7 @@ function render() {
 function drawGroups() {
   const box = $("groups"); box.innerHTML = "";
   if (!state.tex) return;
-  const r = state.rules[state.cur];
+  const r = effective()[state.cur];
   state.tex.info.forEach((g, i) => {
     const d = document.createElement("div");
     d.className = "group" + (r && r.groups.includes(i + 1) ? " hi" : "");
@@ -774,21 +781,86 @@ function drawGroups() {
   });
 }
 function toggleGroup(g) {
-  const r = state.rules[state.cur]; if (!r) return;
-  r.groups = r.groups.includes(g) ? r.groups.filter(x => x !== g) : [...r.groups, g].sort((a, b) => a - b);
-  refresh();
-  status(`Rule ${state.cur + 1} affects ${r.groups.length ? "group " + r.groups.join(", ") : "any group"}.`);
+  let now = [];
+  editCurrent(r => { r.groups = r.groups.includes(g) ? r.groups.filter(x => x !== g) : [...r.groups, g].sort((a, b) => a - b); now = r.groups; });
+  status(`Rule ${state.cur + 1} affects ${now.length ? "group " + now.join(", ") : "any group"}${oneMode() ? ` on ${spName(state.species)}` : ""}.`);
 }
 
+// ---- exceptions: per-Pokémon changes to rules (stored as just the settings that differ)
+const ruleId = () => Math.random().toString(36).slice(2, 9);
+function ensureIds() { for (const r of state.rules) if (!r.id) r.id = ruleId(); }
+const spName = k => !k ? "" : k.replace(/^file:/, "").replace(/^[a-z0-9_.-]+:/, "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+const oneMode = () => state.scope === "one" && !!state.species;
+const copy = o => JSON.parse(JSON.stringify(o));
+/** The rules as they apply to one Pokémon: its exceptions laid over the shared rules. Same order and length. */
+function rulesFor(sp) {
+  const ex = (sp && state.exceptions[sp]) || {};
+  return state.rules.map(r => {
+    let e = { ...r, ...(ex[r.id] || {}) };
+    if (r.only && r.only.length && !r.only.includes(sp)) e = { ...e, on: false, notHere: true };
+    return e;
+  });
+}
+function effective() { return rulesFor(state.species); }
+/** The rule object the editor changes: the shared rule, or (just-this-Pokémon mode) a copy with its exceptions. */
+function editable(i) {
+  const base = state.rules[i]; if (!base) return null;
+  if (!oneMode() || (base.only && base.only.length)) return base;
+  return { ...copy(base), ...copy((state.exceptions[state.species] || {})[base.id] || {}) };
+}
+/** Saves the differences between an edited copy and its shared rule as this Pokémon's exception. */
+function commit(base, r) {
+  if (r === base) return;
+  const sp = state.species, diff = {};
+  for (const k of Object.keys(r)) if (k !== "id" && JSON.stringify(r[k]) !== JSON.stringify(base[k])) diff[k] = copy(r[k]);
+  const ex = state.exceptions[sp] || (state.exceptions[sp] = {});
+  if (Object.keys(diff).length) ex[base.id] = diff; else delete ex[base.id];
+  if (!Object.keys(ex).length) delete state.exceptions[sp];
+}
+function editCurrent(fn) { const base = state.rules[state.cur], r = editable(state.cur); if (!r) return; fn(r); commit(base, r); refresh(); }
+function updateScope() {
+  const one = $("scope").options[1];
+  one.disabled = !state.species; one.textContent = state.species ? `just ${spName(state.species)}` : "just this Pokémon";
+  if (!state.species && state.scope === "one") state.scope = "all";
+  $("scope").value = state.scope;
+  $("scopeHint").textContent = oneMode() ? "changes here only affect this Pokémon" : "";
+}
+function drawExceptions() {
+  const box = $("exList"); box.innerHTML = "";
+  const only = new Map();
+  for (const r of state.rules) for (const sp of r.only || []) only.set(sp, (only.get(sp) || 0) + 1);
+  const sps = [...new Set([...Object.keys(state.exceptions), ...only.keys()])].sort();
+  if (!sps.length) return;
+  box.append("Exceptions: ");
+  sps.forEach((sp, n) => {
+    const c = Object.keys(state.exceptions[sp] || {}).length, o = only.get(sp) || 0;
+    const parts = [c && `${c} change${c > 1 ? "s" : ""}`, o && `${o} own rule${o > 1 ? "s" : ""}`].filter(Boolean).join(", ");
+    const span = el(`<span><b>${spName(sp)}</b> (${parts}) <a href="#" title="Remove this Pokémon's changes and its own rules">clear</a>${n < sps.length - 1 ? " · " : ""}</span>`);
+    span.querySelector("a").onclick = e => {
+      e.preventDefault();
+      delete state.exceptions[sp];
+      state.rules = state.rules.filter(r => !(r.only && r.only.includes(sp) && r.only.length === 1));
+      for (const r of state.rules) if (r.only) r.only = r.only.filter(x => x !== sp);
+      state.cur = Math.min(state.cur, Math.max(0, state.rules.length - 1)); refresh();
+    };
+    box.append(span);
+  });
+}
+$("scope").onchange = e => { state.scope = e.target.value; refresh(); };
+
 // ---- the rule list and editor
-function refresh() { drawList(); drawEditor(); drawGroups(); render(); }
+function refresh() { ensureIds(); updateScope(); drawList(); drawEditor(); drawGroups(); drawExceptions(); render(); }
 function drawList() {
-  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, cur: state.cur })); } catch { }
+  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, exceptions: state.exceptions, cur: state.cur })); } catch { }
   const ul = $("ruleList"); ul.innerHTML = "";
-  state.rules.forEach((r, i) => {
+  const exHere = (state.species && state.exceptions[state.species]) || {};
+  effective().forEach((r, i) => {
+    const base = state.rules[i];
     const li = document.createElement("li");
+    const tag = (base.only && base.only.length ? `  [only ${base.only.map(spName).join(", ")}]` : "") + (exHere[base.id] ? `  [changed for ${spName(state.species)}]` : "");
     if (r.label) { li.innerHTML = ""; li.append(Object.assign(document.createElement("b"), { textContent: `${i + 1}. ${r.label}` }), Object.assign(document.createElement("span"), { className: "dim", textContent: "  " + ruleText(r, i).replace(/^\d+\.\s*/, "") })); }
     else li.textContent = ruleText(r, i);
+    if (tag) li.append(Object.assign(document.createElement("span"), { className: "tag", textContent: tag }));
     li.className = (i === state.cur ? "on " : "") + (r.on ? "" : "off");
     li.onclick = () => { state.cur = i; refresh(); };
     ul.appendChild(li);
@@ -797,12 +869,12 @@ function drawList() {
 function el(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; }
 function drawEditor() {
   const ed = $("editor"); ed.innerHTML = "";
-  const r = state.rules[state.cur]; if (!r) return;
-  const upd = (fn, full) => e => { fn(e); full ? refresh() : (drawList(), drawGroups(), render()); };
+  const base = state.rules[state.cur], r = editable(state.cur); if (!r) return;
+  const upd = (fn, full) => e => { fn(e); commit(base, r); full ? refresh() : (drawList(), drawGroups(), drawExceptions(), render()); };
 
   const nm = el(`<div class="row">Rule name <input type="text" placeholder="optional, e.g. eyes" style="flex:1; min-width:120px" maxlength="40"></div>`);
   nm.querySelector("input").value = r.label || "";
-  nm.querySelector("input").oninput = e => { r.label = e.target.value.trim(); drawList(); };
+  nm.querySelector("input").oninput = e => { r.label = e.target.value.trim(); commit(base, r); drawList(); };
   ed.append(nm);
   const who = el(`<fieldset><legend>Rule ${state.cur + 1}: which pixels</legend></fieldset>`);
   const lay = el(`<div class="row">On <select>
@@ -919,13 +991,29 @@ for (const id of ["cOrig", "cNew"]) $(id).onclick = e => {
 
 const pre = $("preset"); Object.keys(PRESETS).forEach(n => pre.append(new Option(n, n)));
 pre.value = "Main / second / accent";
-$("usePreset").onclick = () => { state.rules = PRESETS[pre.value](); state.cur = 0; refresh(); };
-$("rAdd").onclick = () => { state.rules.splice(state.cur + 1, 0, newRule()); state.cur = Math.min(state.cur + 1, state.rules.length - 1); refresh(); };
-$("rCopy").onclick = () => { const r = state.rules[state.cur]; if (r) { state.rules.splice(state.cur + 1, 0, JSON.parse(JSON.stringify(r))); state.cur++; refresh(); } };
-$("rDel").onclick = () => { if (state.rules.length) { state.rules.splice(state.cur, 1); state.cur = Math.max(0, state.cur - 1); refresh(); } };
+$("usePreset").onclick = () => { state.rules = PRESETS[pre.value](); state.exceptions = {}; state.cur = 0; refresh(); };
+$("rAdd").onclick = () => {
+  const r = { ...newRule(), id: ruleId() }; if (oneMode()) r.only = [state.species];
+  state.rules.splice(state.cur + 1, 0, r); state.cur = Math.min(state.cur + 1, state.rules.length - 1); refresh();
+};
+$("rCopy").onclick = () => {
+  const r = editable(state.cur); if (!r) return;
+  const c = { ...copy(r), id: ruleId() }; if (oneMode()) c.only = [state.species];
+  state.rules.splice(state.cur + 1, 0, c); state.cur++; refresh();
+};
+$("rDel").onclick = () => {
+  const base = state.rules[state.cur]; if (!base) return;
+  if (oneMode() && !(base.only && base.only.length)) {       // a shared rule: just turn it off for this Pokémon
+    editCurrent(r => r.on = false);
+    status(`Turned rule ${state.cur + 1} off for ${spName(state.species)}. Other Pokémon still use it.`); return;
+  }
+  state.rules.splice(state.cur, 1);
+  for (const sp in state.exceptions) { delete state.exceptions[sp][base.id]; if (!Object.keys(state.exceptions[sp]).length) delete state.exceptions[sp]; }
+  state.cur = Math.max(0, state.cur - 1); refresh();
+};
 $("rUp").onclick = () => { const i = state.cur; if (i > 0) { [state.rules[i - 1], state.rules[i]] = [state.rules[i], state.rules[i - 1]]; state.cur--; refresh(); } };
 $("rDown").onclick = () => { const i = state.cur; if (i < state.rules.length - 1) { [state.rules[i + 1], state.rules[i]] = [state.rules[i], state.rules[i + 1]]; state.cur++; refresh(); } };
-$("rToggle").onclick = () => { const r = state.rules[state.cur]; if (r) { r.on = !r.on; refresh(); } };
+$("rToggle").onclick = () => editCurrent(r => r.on = !r.on);
 
 const baseName = () => state.path.split("/").pop().replace(/\.png$/i, "");
 const packPath = p => p.includes("assets/") ? p.slice(p.indexOf("assets/")) : "assets/cobblemon/textures/pokemon/" + p.split("/").pop();
@@ -954,16 +1042,17 @@ $("batchGo").onclick = async () => {
     status(`Recolouring ${s}…`);
     const img = await decode(await state.src.read(hit));
     const t = new Texture(img.data, img.width, img.height, +$("k").value);
-    state.pack.set(packPath(hit), await toPng(applyRules(t, state.rules), t.w, t.h)); done.push(s);
+    const rules = rulesFor(await View3D.speciesOf(hit));
+    state.pack.set(packPath(hit), await toPng(applyRules(t, rules), t.w, t.h)); done.push(s);
     if ($("recolourLayers").checked) for (const lp of await View3D.layerPaths(hit)) {
       const blob = await state.src.read(lp).catch(() => null); if (!blob) continue;
       const li = await decode(blob), lt = new Texture(li.data, li.width, li.height, t.k, t);
-      state.pack.set(packPath(lp), await toPng(applyRules(lt, state.rules), lt.w, lt.h));
+      state.pack.set(packPath(lp), await toPng(applyRules(lt, rules), lt.w, lt.h));
     }
   }
   packCount(); status(`Added ${done.length} to the pack: ${done.join(", ")}`);
 };
-$("saveRules").onclick = () => download(new Blob([JSON.stringify({ name: state.name || "Untitled", method: "rules", groups: +$("k").value, rules: state.rules }, null, 2)], { type: "application/json" }), (slug(state.name) || "palette") + ".json");
+$("saveRules").onclick = () => download(new Blob([JSON.stringify({ name: state.name || "Untitled", method: "rules", groups: +$("k").value, rules: state.rules, exceptions: state.exceptions }, null, 2)], { type: "application/json" }), (slug(state.name) || "palette") + ".json");
 $("palName").oninput = e => { state.name = e.target.value; drawList(); };
 $("loadRules").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -971,6 +1060,7 @@ $("loadRules").onchange = async e => {
     const d = JSON.parse(await f.text());
     if (!Array.isArray(d.rules)) throw new Error("no rules in that file");
     state.rules = d.rules.map(r => ({ ...newRule(), ...r })); state.cur = 0;
+    state.exceptions = d.exceptions && typeof d.exceptions === "object" ? d.exceptions : {};
     state.name = d.name && d.name !== "Untitled" ? d.name : f.name.replace(/\.json$/i, "").replace(/[_-]+/g, " ");
     $("palName").value = state.name;
     if (d.groups) { $("k").value = d.groups; state.tex && state.tex.split(+d.groups); }
@@ -1064,11 +1154,12 @@ try {
   const saved = JSON.parse(localStorage.getItem("fpl-rules") || "null");
   if (saved && Array.isArray(saved.rules) && saved.rules.length) { state.rules = saved.rules.map(r => ({ ...newRule(), ...r })); state.cur = Math.min(saved.cur || 0, state.rules.length - 1); }
   if (saved && saved.name) state.name = saved.name;
+  if (saved && saved.exceptions) state.exceptions = saved.exceptions;
 } catch { }
 $("palName").value = state.name;
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261130e"></script>
+<script src="view3d.js?v=20261130f"></script>
 </body>
 </html>
