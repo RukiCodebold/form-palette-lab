@@ -34,7 +34,7 @@
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
   fieldset { min-width: 0; }
   input[type=range] { min-width: 0; width: 100%; }
-  .view3d.empty canvas, .view3d.empty .help, .view3d.empty #play, .view3d.empty #holdOrig, .view3d.empty #resetCam, .view3d.empty #pose { display: none; }
+  .view3d.empty canvas, .view3d.empty .help, .view3d.empty #play, .view3d.empty #holdOrig, .view3d.empty #resetCam, .view3d.empty #pose, .view3d.empty #layerOpt { display: none; }
   legend { color: var(--accent); padding: 0 4px; }
   .range { display: grid; grid-template-columns: 120px 1fr 34px 1fr 34px; align-items: center; gap: 6px; margin: 3px 0; }
   .slider { display: grid; grid-template-columns: 120px 1fr 44px; align-items: center; gap: 6px; margin: 3px 0; }
@@ -102,6 +102,7 @@
         <button id="play">Pause</button>
         <button id="holdOrig" class="hold" title="Hold to see the original colours">Hold for original</button>
         <button id="resetCam">Reset view</button>
+        <label id="layerOpt" title="Glowing parts like eyes are a separate texture in Cobblemon"><input type="checkbox" id="recolourLayers" checked> recolour glowing layers <span id="layerCount" class="dim"></span></label>
         <span id="modelInfo" class="dim"></span>
       </div>
       <canvas id="c3d"></canvas>
@@ -199,7 +200,10 @@ function stretched(lum, idx) {
 
 class Texture {
   /** data: RGBA bytes (ImageData.data), w, h */
-  constructor(data, w, h, groups = 6) {
+  /** like: for an extra layer (glowing eyes and so on). It's sorted into the main texture's groups and
+   *  brightness range, so a rule means the same colours on both. */
+  constructor(data, w, h, groups = 6, like = null) {
+    this.like = like;
     this.w = w; this.h = h; const n = w * h; this.n = n;
     this.r = new Float32Array(n); this.g = new Float32Array(n); this.b = new Float32Array(n); this.a = new Uint8Array(n);
     this.H = new Float32Array(n); this.S = new Float32Array(n); this.V = new Float32Array(n); this.lum = new Float32Array(n);
@@ -211,9 +215,10 @@ class Texture {
       this.lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
       if (this.a[i] > 0) this.idx.push(i);
     }
-    const st = stretched(this.lum, this.idx);
+    const st = like ? like.stretch : stretched(this.lum, this.idx);
+    this.stretch = st;
     this.bright = new Float32Array(n); for (const i of this.idx) this.bright[i] = st(this.lum[i]);
-    this.split(groups);
+    if (like) this.follow(like); else this.split(groups);
   }
 
   /** Splits the pixels into k colour groups (mostly by hue and saturation), biggest first. Deterministic. */
@@ -256,6 +261,7 @@ class Texture {
     const rank = new Array(k); order.forEach((g, r) => rank[g] = r);
     for (let j = 0; j < m; j++) this.groups[idx[j]] = rank[lab[j]];
     this.k = k;
+    this.centres = order.map(g => C[g]);
     this.info = order.map((_, r) => {
       const mine = idx.filter(i => this.groups[i] === r);
       const avg = [0, 0, 0]; let s = 0, v = 0;
@@ -265,12 +271,25 @@ class Texture {
     });
   }
 
+  /** Sorts this layer's pixels into another texture's groups (the nearest group colour). */
+  follow(main) {
+    this.groups = new Int16Array(this.n).fill(-1);
+    this.k = main.k; this.info = main.info; this.followed = main.centres;
+    for (const i of this.idx) {
+      const a = this.H[i] * Math.PI * 2, s = this.S[i], x = [Math.cos(a) * s, Math.sin(a) * s, this.V[i] * 0.45];
+      let best = 0, bd = Infinity;
+      main.centres.forEach((c, g) => { const d = (x[0] - c[0]) ** 2 + (x[1] - c[1]) ** 2 + (x[2] - c[2]) ** 2; if (d < bd) { bd = d; best = g; } });
+      this.groups[i] = best;
+    }
+  }
+
   /**
    * The accent group or two: vivid colours that stand out from the main body colour, and small enough to be
    * markings rather than a whole body part. Skips tiny groups (under 1%: a mouth, stray pixels), very dark
    * groups, the main colour itself, and anything over 12% of the texture.
    */
   vividGroups() {
+    if (this.like) return this.like.vividGroups();
     const main = this.info[0], hueOf = c => rgbToHsv(...c)[0] * 360;
     const contrast = g => {
       if (main.sat < 0.15 || g.sat < 0.15) return 1;           // grey body (or a grey group): any colour stands out
@@ -752,8 +771,11 @@ const packPath = p => p.includes("assets/") ? p.slice(p.indexOf("assets/")) : "a
 $("savePng").onclick = async () => download(new Blob([await toPng(state.result, state.tex.w, state.tex.h)], { type: "image/png" }), baseName() + "_recolour.png");
 function packCount() { $("dlPack").textContent = `Download pack (${state.pack.size})`; $("dlPack").disabled = !state.pack.size; }
 $("addPack").onclick = async () => {
-  state.pack.set(packPath(state.path), await toPng(state.result, state.tex.w, state.tex.h)); packCount();
-  status(`Added ${baseName()} to the pack.`);
+  state.pack.set(packPath(state.path), await toPng(state.result, state.tex.w, state.tex.h));
+  const layers = View3D.layerResults();
+  for (const l of layers) state.pack.set(packPath(l.path), await toPng(l.bytes, l.w, l.h));
+  packCount();
+  status(`Added ${baseName()} to the pack${layers.length ? ` with ${layers.length} glowing layer${layers.length > 1 ? "s" : ""}` : ""}.`);
 };
 $("dlPack").onclick = () => {
   const meta = new TextEncoder().encode(JSON.stringify({ pack: { pack_format: 34, description: "Form Palette Lab test textures" } }, null, 2));
@@ -771,6 +793,11 @@ $("batchGo").onclick = async () => {
     const img = await decode(await state.src.read(hit));
     const t = new Texture(img.data, img.width, img.height, +$("k").value);
     state.pack.set(packPath(hit), await toPng(applyRules(t, state.rules), t.w, t.h)); done.push(s);
+    if ($("recolourLayers").checked) for (const lp of await View3D.layerPaths(hit)) {
+      const blob = await state.src.read(lp).catch(() => null); if (!blob) continue;
+      const li = await decode(blob), lt = new Texture(li.data, li.width, li.height, t.k, t);
+      state.pack.set(packPath(lp), await toPng(applyRules(lt, state.rules), lt.w, lt.h));
+    }
   }
   packCount(); status(`Added ${done.length} to the pack: ${done.join(", ")}`);
 };

@@ -300,7 +300,7 @@ const View3D = (() => {
     gl.drawArrays(gl.TRIANGLES, 0, m.count);
     // the extra layers on top (glowing ones unlit)
     gl.depthFunc(gl.LEQUAL);
-    for (const l of layerTex) { gl.uniform1f(gl.getUniformLocation(prog, "lit"), l.lit ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, l.tx); gl.drawArrays(gl.TRIANGLES, 0, m.count); }
+    for (const l of layerTex) { gl.uniform1f(gl.getUniformLocation(prog, "lit"), l.lit ? 1 : 0); gl.bindTexture(gl.TEXTURE_2D, showOrig ? l.orig : l.tx); gl.drawArrays(gl.TRIANGLES, 0, m.count); }
     gl.depthFunc(gl.LESS);
   }
   requestAnimationFrame(draw);
@@ -393,6 +393,20 @@ const View3D = (() => {
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) hold.addEventListener(ev, () => showOrig = false);
   hold.addEventListener("contextmenu", e => e.preventDefault());
 
+  /** Each extra layer with the rules applied, sorted into the main texture's colour groups. */
+  function layerResults() {
+    const on = document.getElementById("recolourLayers").checked, out = [];
+    for (const l of layerTex) {
+      if (!on || !state.tex) { upload(l.tx, l.img.data, l.img.width, l.img.height); continue; }
+      if (l.texFor !== state.tex || l.k !== state.tex.k) {
+        l.tex = new Texture(l.img.data, l.img.width, l.img.height, state.tex.k, state.tex); l.texFor = state.tex; l.k = state.tex.k;
+      }
+      out.push({ layer: l, path: l.path, bytes: applyRules(l.tex, state.rules), w: l.img.width, h: l.img.height });
+    }
+    return out;
+  }
+  document.getElementById("recolourLayers").onchange = () => render();
+
   // ---------------------------------------------------------------- the outside
   return {
     source(z) { zip = z; idx = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar"); },
@@ -413,9 +427,14 @@ const View3D = (() => {
         await loadPoses(entry, root, modelName); if (my !== token) return;
         // extra layers as they are in the jar: glowing parts (eyes and the like) and overlays
         if (!entry.layer) for (const l of entry.layers) {
-          const img = await image(pathOf(l.texture, root)) || await image(pathOf(l.texture, "")); if (!img || my !== token) continue;
-          const tx = gl.createTexture(); upload(tx, img.data, img.width, img.height); layerTex.push({ tx, lit: !l.emissive });
+          let lp = pathOf(l.texture, root), img = await image(lp);
+          if (!img) { lp = pathOf(l.texture, ""); img = await image(lp); }
+          if (!img || my !== token) continue;
+          const tx = gl.createTexture(), orig = gl.createTexture();
+          upload(tx, img.data, img.width, img.height); upload(orig, img.data, img.width, img.height);
+          layerTex.push({ tx, orig, img, path: lp, lit: !l.emissive, tex: null, texFor: null });
         }
+        document.getElementById("layerCount").textContent = layerTex.length ? `(${layerTex.length})` : "(none)";
         model = built; frame(); empty(false);
         haveTex = !!state.result; if (state.result) View3D.texture(state.result, state.tex.w, state.tex.h);
         info(`${modelName} · ${Object.keys(poses).length} poses`);
@@ -430,7 +449,21 @@ const View3D = (() => {
         for (let i = 0; i < t.n; i++) { o[i * 4] = t.r[i] * 255; o[i * 4 + 1] = t.g[i] * 255; o[i * 4 + 2] = t.b[i] * 255; o[i * 4 + 3] = t.a[i]; }
         upload(texOrig, o, w, h); origFor = t;
       }
+      for (const l of layerResults()) upload(l.layer.tx, l.bytes, l.w, l.h);
       haveTex = true;
+    },
+    /** The recoloured extra layers, for the pack. Empty if "recolour glowing layers" is off. */
+    layerResults() { return layerResults(); },
+    /** The extra layer textures that go with a texture (for Batch to pack). */
+    async layerPaths(path) {
+      if (!zip) return [];
+      try {
+        await index();
+        const root = rootOf(path), entries = (idx.textures.get(keyOf(path)) || []).filter(e => !e.layer);
+        const entry = entries.sort((a, b) => a.aspects.length - b.aspects.length)[0];
+        if (!entry) return [];
+        return entry.layers.map(l => zip.names.includes(pathOf(l.texture, root)) ? pathOf(l.texture, root) : pathOf(l.texture, ""));
+      } catch { return []; }
     },
   };
 })();
