@@ -20,12 +20,18 @@
   input[type=color] { width: 34px; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: none; padding: 0; cursor: pointer; vertical-align: middle; }
   input[type=range] { accent-color: var(--accent); vertical-align: middle; }
   .dim { color: var(--dim); }
-  main { display: grid; grid-template-columns: auto 1fr; gap: 14px; padding: 14px; }
-  .views { display: grid; grid-template-columns: repeat(2, auto); gap: 10px; align-content: start; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 12px minmax(0, var(--side, 560px)); gap: 14px 4px; padding: 14px; }
+  .views { display: grid; grid-template-columns: repeat(2, minmax(0, var(--tex, 384px))); gap: 10px; align-content: start; }
+  .splitter { cursor: col-resize; border-radius: 6px; position: relative; touch-action: none; }
+  .splitter::after { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--line); border-radius: 2px; }
+  .splitter:hover::after, .splitter.drag::after { background: var(--accent); }
+  .grip { height: 12px; margin: 2px 0 -4px; cursor: row-resize; position: relative; touch-action: none; }
+  .grip::after { content: ""; position: absolute; left: calc(50% - 22px); top: 5px; width: 44px; height: 3px; border-radius: 2px; background: var(--line); }
+  .grip:hover::after, .grip.drag::after { background: var(--accent); }
   .view { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   .view .label { font-size: 12px; color: var(--dim); margin-bottom: 4px; display: flex; justify-content: space-between; }
-  canvas.big { width: 384px; height: 384px; image-rendering: pixelated; background: #36333f; border-radius: 4px; cursor: crosshair; display: block; }
-  .side { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-width: 470px; max-width: 620px; }
+  canvas.big { width: 100%; height: auto; aspect-ratio: 1; image-rendering: pixelated; background: #36333f; border-radius: 4px; cursor: crosshair; display: block; }
+  .side { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-width: 0; align-self: start; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
   .rules { list-style: none; margin: 6px 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; max-height: 220px; overflow: auto; background: var(--bg); }
   .rules li { padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #2c2936; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -55,10 +61,10 @@
   .help { font-size: 12px; color: var(--dim); }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
   .view3d { margin-top: 10px; }
-  .view3d canvas { width: 100%; height: 440px; display: block; background: radial-gradient(ellipse at 50% 70%, #3a3647, #1c1a23); border-radius: 6px; touch-action: none; cursor: grab; }
+  .view3d canvas { width: 100%; height: var(--h3d, 440px); display: block; background: radial-gradient(ellipse at 50% 70%, #3a3647, #1c1a23); border-radius: 6px; touch-action: none; cursor: grab; }
   .view3d canvas:active { cursor: grabbing; }
   .hold { user-select: none; -webkit-user-select: none; touch-action: none; }
-  @media (max-width: 1250px) { main { grid-template-columns: 1fr; } .side { max-width: none; } }
+  @media (max-width: 1250px) { main { grid-template-columns: 1fr; } .splitter { display: none; } }
   /* phones */
   @media (max-width: 820px) {
     header { gap: 8px; padding: 8px 10px; }
@@ -68,6 +74,7 @@
     #results { min-width: 0; left: 0; right: 0; }
     main { padding: 8px; gap: 10px; }
     .views { grid-template-columns: 1fr 1fr; gap: 6px; }
+    .grip { display: none; }
     .view { padding: 6px; }
     canvas.big { width: 100%; height: auto; aspect-ratio: 1; }
     .view3d canvas { height: auto; aspect-ratio: 1; }
@@ -101,6 +108,7 @@
       <div class="view"><div class="label"><span>Original</span><span id="sizeInfo"></span></div><canvas id="cOrig" class="big" width="384" height="384"></canvas></div>
       <div class="view"><div class="label"><span>Recoloured</span><span><label title="Draw the glowing layers (eyes and the like) on top of both pictures"><input type="checkbox" id="showLayers" checked> glowing layers</label> <label><input type="checkbox" id="showGroups"> show groups</label></span></div><canvas id="cNew" class="big" width="384" height="384"></canvas></div>
     </div>
+    <div class="grip" data-var="--tex" data-min="200" data-max="1200" data-scale="1" title="Drag to resize the pictures (double-click to reset)"></div>
     <div class="view view3d empty">
       <div class="row">
         <b>3D</b>
@@ -112,6 +120,7 @@
         <span id="modelInfo" class="dim"></span>
       </div>
       <canvas id="c3d"></canvas>
+      <div class="grip" data-var="--h3d" data-min="240" data-max="2000" data-scale="1" title="Drag to make the 3D view taller or shorter (double-click to reset)"></div>
       <div class="help">Drag to turn · scroll or pinch to zoom · double-click to reset</div>
     </div>
     <div class="view" style="margin-top:10px">
@@ -130,7 +139,7 @@
     </div>
     <div id="status" class="status"></div>
   </section>
-
+  <div id="split" class="splitter" title="Drag to resize the rules panel (double-click to reset)"></div>
   <aside class="side">
     <div class="row"><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
     <div class="row">Start from
@@ -687,6 +696,8 @@ function paint(canvas, bytes, overlay, layers) {
     for (const i of overlay) { o.data[i * 4] = 255; o.data[i * 4 + 1] = 255; o.data[i * 4 + 2] = 255; o.data[i * 4 + 3] = 120; }
     const c2 = new OffscreenCanvas(t.w, t.h); c2.getContext("2d").putImageData(o, 0, 0); x.drawImage(c2, 0, 0);
   }
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), cw = Math.max(64, Math.round(canvas.clientWidth * dpr));
+  if (canvas.width !== cw || canvas.height !== cw) { canvas.width = cw; canvas.height = cw; }
   const g = canvas.getContext("2d"), sc = Math.min(canvas.width / t.w, canvas.height / t.h);
   g.imageSmoothingEnabled = false; g.clearRect(0, 0, canvas.width, canvas.height);
   g.drawImage(c, 0, 0, t.w * sc, t.h * sc);
@@ -914,6 +925,34 @@ $("loadRules").onchange = async e => {
   } catch (err) { status("Couldn't load that: " + err.message); }
   e.target.value = "";
 };
+// ---- resizing: the rules panel's width, the pictures' size, and the 3D view's height (remembered)
+const LAYOUT = { "--side": 560, "--tex": 384, "--h3d": 440 };
+const layout = (() => { try { return { ...LAYOUT, ...JSON.parse(localStorage.getItem("fpl-layout") || "{}") }; } catch { return { ...LAYOUT }; } })();
+function applyLayout(save) {
+  const root = document.documentElement.style;
+  for (const k in LAYOUT) root.setProperty(k, layout[k] + "px");
+  if (save) try { localStorage.setItem("fpl-layout", JSON.stringify(layout)); } catch { }
+  render();
+}
+function dragger(el, onMove) {
+  el.addEventListener("pointerdown", e => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add("drag");
+    let x0 = e.clientX, y0 = e.clientY;
+    const move = ev => { onMove(ev.clientX - x0, ev.clientY - y0); x0 = ev.clientX; y0 = ev.clientY; applyLayout(false); };
+    const up = () => { el.classList.remove("drag"); el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); applyLayout(true); };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up);
+  });
+}
+dragger($("split"), dx => layout["--side"] = Math.max(360, Math.min(window.innerWidth - 700, layout["--side"] - dx)));
+$("split").ondblclick = () => { layout["--side"] = LAYOUT["--side"]; applyLayout(true); };
+for (const g of document.querySelectorAll(".grip")) {
+  const v = g.dataset.var, lo = +g.dataset.min, hi = +g.dataset.max;
+  dragger(g, (dx, dy) => layout[v] = Math.max(lo, Math.min(hi, layout[v] + dy)));
+  g.ondblclick = () => { layout[v] = LAYOUT[v]; applyLayout(true); };
+}
+new ResizeObserver(() => render()).observe($("cOrig"));
+applyLayout(false);
+
 try {
   const saved = JSON.parse(localStorage.getItem("fpl-rules") || "null");
   if (saved && Array.isArray(saved.rules) && saved.rules.length) { state.rules = saved.rules.map(r => ({ ...newRule(), ...r })); state.cur = Math.min(saved.cur || 0, state.rules.length - 1); }
@@ -921,6 +960,6 @@ try {
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261130c"></script>
+<script src="view3d.js?v=20261130d"></script>
 </body>
 </html>
