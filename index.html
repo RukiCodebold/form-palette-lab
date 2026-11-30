@@ -312,7 +312,7 @@ class Texture {
 }
 
 function newRule(action = "paint") {
-  return { on: true, groups: [], vivid: false, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
+  return { on: true, layer: "both", groups: [], vivid: false, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
     action, colour: "#5c8ce6", shading: 100, degrees: 120, amount: 50, order: "brg", stops: [[0, "#202040"], [100, "#f0f0ff"]], strength: 100 };
 }
 const PRESETS = {
@@ -335,16 +335,19 @@ function ruleText(r, i) {
   if (r.sat[0] !== 0 || r.sat[1] !== 100) who.push(`sat ${r.sat[0]}–${r.sat[1]}`);
   if (r.bright[0] !== 0 || r.bright[1] !== 100) who.push(`bright ${r.bright[0]}–${r.bright[1]}`);
   if (r.untouched) who.push("the rest");
+  const where = r.layer === "glow" ? " [glowing layers]" : r.layer === "main" ? " [main only]" : "";
   let what = ACTIONS[r.action].split(" (")[0];
   if (["paint", "colourise", "glow"].includes(r.action)) what += " " + r.colour;
   if (r.action === "hue") what += ` ${r.degrees}°`;
   if (["saturation", "lightness"].includes(r.action)) what += ` ${r.amount > 0 ? "+" : ""}${r.amount}`;
-  return `${i + 1}. ${who.join(" & ") || "everything"} → ${what}${r.strength !== 100 ? `  ${r.strength}%` : ""}`;
+  return `${i + 1}. ${who.join(" & ") || "everything"}${where} → ${what}${r.strength !== 100 ? `  ${r.strength}%` : ""}`;
 }
 
 /** Which pixels a rule picks (indices), judged by how they originally looked. */
 function selection(tex, r, touched) {
   const out = [];
+  const layer = r.layer || "both";
+  if ((layer === "glow" && !tex.like) || (layer === "main" && tex.like)) return out;
   const groups = r.groups.length ? new Set(r.groups.map(g => g - 1)) : null;
   const vivid = r.vivid ? tex.vividGroups() : null;
   const [h0, h1] = r.hue;
@@ -658,6 +661,13 @@ function drawEditor() {
   const upd = (fn, full) => e => { fn(e); full ? refresh() : (drawList(), drawGroups(), render()); };
 
   const who = el(`<fieldset><legend>Rule ${state.cur + 1}: which pixels</legend></fieldset>`);
+  const lay = el(`<div class="row">On <select>
+    <option value="both">the main texture and glowing layers</option>
+    <option value="main">the main texture only</option>
+    <option value="glow">glowing layers only (eyes and the like)</option></select></div>`);
+  lay.querySelector("select").value = r.layer || "both";
+  lay.querySelector("select").onchange = upd(e => r.layer = e.target.value, true);
+  who.append(lay);
   const gRow = el(`<div class="row">Groups <input type="text" style="width:90px" placeholder="any" value="${r.groups.join(", ")}"><span class="dim">or click groups / the picture</span></div>`);
   gRow.querySelector("input").onchange = upd(e => { r.groups = [...new Set(e.target.value.split(",").map(s => parseInt(s)).filter(n => n >= 1 && n <= 8))].sort((a, b) => a - b); }, true);
   who.append(gRow);
