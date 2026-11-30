@@ -266,20 +266,28 @@ class Texture {
   }
 
   /**
-   * The accent group or two: the most vivid colours that are a real part of the texture. Groups that are tiny
-   * (under 1%: a mouth, a few stray pixels), very dark, or the main body colour don't count.
+   * The accent group or two: vivid colours that stand out from the main body colour, and small enough to be
+   * markings rather than a whole body part. Skips tiny groups (under 1%: a mouth, stray pixels), very dark
+   * groups, the main colour itself, and anything over 12% of the texture.
    */
   vividGroups() {
-    const ok = this.info.map((g, i) => i > 0 && g.share >= 0.01 && g.share <= 0.35 && g.val >= 0.35);
-    const score = this.info.map((g, i) => ok[i] ? g.sat * g.val : -1);
-    let best = [...score.keys()].sort((a, b) => score[b] - score[a]);
-    if (score[best[0]] < 0) {                                  // nothing qualifies: the most colourful group that isn't the body
-      const sat = this.info.map((g, i) => i > 0 ? g.sat * g.val : -1);
-      best = [...sat.keys()].sort((a, b) => sat[b] - sat[a]);
-      return new Set([best[0]]);
+    const main = this.info[0], hueOf = c => rgbToHsv(...c)[0] * 360;
+    const contrast = g => {
+      if (main.sat < 0.15 || g.sat < 0.15) return 1;           // grey body (or a grey group): any colour stands out
+      const d = Math.abs(hueOf(g.colour) - hueOf(main.colour)) % 360;
+      return Math.min(d, 360 - d) / 180 + 0.1;
+    };
+    const ok = this.info.map((g, i) => i > 0 && g.share >= 0.01 && g.share <= 0.12 && g.val >= 0.35);
+    const score = this.info.map((g, i) => ok[i] ? g.sat * g.val * contrast(g) : -1);
+    const best = [...score.keys()].sort((a, b) => score[b] - score[a]);
+    if (score[best[0]] < 0) {                                  // nothing qualifies: the most colourful small group
+      const alt = this.info.map((g, i) => i > 0 && g.share <= 0.12 ? g.sat * g.val : -1);
+      const b = [...alt.keys()].sort((x, y) => alt[y] - alt[x])[0];
+      return new Set(alt[b] >= 0 ? [b] : []);
     }
     const pick = new Set([best[0]]);
-    if (best.length > 1 && score[best[1]] >= score[best[0]] * 0.75) pick.add(best[1]);
+    const b2 = best[1];
+    if (b2 !== undefined && score[b2] >= score[best[0]] * 0.75 && this.info[best[0]].share + this.info[b2].share <= 0.12) pick.add(b2);
     return pick;
   }
 }
