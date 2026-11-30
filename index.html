@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form Palette Lab</title>
+<style>
+  :root {
+    --bg: #1f1d26; --panel: #2a2733; --panel2: #34303f; --line: #463f57; --text: #ebe7f3; --dim: #a59fb5;
+    --accent: #b2a0f0; --accent2: #74d9e6; --sel: #5a4f7a; --bad: #f08ca0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; color: var(--accent); letter-spacing: .3px; }
+  button, .filebtn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover, .filebtn:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=text], input[type=number], select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; font: inherit; }
+  input[type=color] { width: 34px; height: 24px; border: 1px solid var(--line); border-radius: 4px; background: none; padding: 0; cursor: pointer; vertical-align: middle; }
+  input[type=range] { accent-color: var(--accent); vertical-align: middle; }
+  .dim { color: var(--dim); }
+  main { display: grid; grid-template-columns: auto 1fr; gap: 14px; padding: 14px; }
+  .views { display: grid; grid-template-columns: repeat(2, auto); gap: 10px; align-content: start; }
+  .view { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .view .label { font-size: 12px; color: var(--dim); margin-bottom: 4px; display: flex; justify-content: space-between; }
+  canvas.big { width: 384px; height: 384px; image-rendering: pixelated; background: #36333f; border-radius: 4px; cursor: crosshair; display: block; }
+  .side { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-width: 470px; max-width: 620px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+  .rules { list-style: none; margin: 6px 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; max-height: 220px; overflow: auto; background: var(--bg); }
+  .rules li { padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #2c2936; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rules li.on { background: var(--sel); }
+  .rules li.off { color: var(--dim); text-decoration: line-through; }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
+  legend { color: var(--accent); padding: 0 4px; }
+  .range { display: grid; grid-template-columns: 120px 1fr 34px 1fr 34px; align-items: center; gap: 6px; margin: 3px 0; }
+  .slider { display: grid; grid-template-columns: 120px 1fr 44px; align-items: center; gap: 6px; margin: 3px 0; }
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; margin-top: 6px; }
+  .group { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; background: var(--bg); }
+  .group.hi { border-color: var(--accent); background: var(--sel); }
+  .chip { width: 22px; height: 16px; border-radius: 3px; border: 1px solid #0006; display: inline-block; }
+  .stops { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .status { font-size: 12px; color: var(--accent2); min-height: 18px; }
+  .drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
+  #results { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; max-height: 300px; overflow: auto; min-width: 360px; display: none; }
+  #results div { padding: 4px 8px; cursor: pointer; white-space: nowrap; }
+  #results div:hover { background: var(--sel); }
+  .help { font-size: 12px; color: var(--dim); }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+  @media (max-width: 1250px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Form Palette Lab</h1>
+  <label class="filebtn">Open Cobblemon jar<input id="jar" type="file" accept=".jar,.zip" hidden></label>
+  <label class="filebtn">…or PNGs<input id="pngs" type="file" accept=".png" multiple hidden></label>
+  <span id="srcInfo" class="dim">nothing open: you can also drop a jar or PNGs anywhere</span>
+  <span style="position:relative">
+    <input id="species" type="text" placeholder="species, e.g. pikachu" style="width:240px" disabled autocomplete="off">
+    <div id="results"></div>
+  </span>
+  <span id="texName" class="dim"></span>
+</header>
+
+<main>
+  <section>
+    <div class="views">
+      <div class="view"><div class="label"><span>Original</span><span id="sizeInfo"></span></div><canvas id="cOrig" class="big" width="384" height="384"></canvas></div>
+      <div class="view"><div class="label"><span>Recoloured</span><label><input type="checkbox" id="showGroups"> show groups</label></div><canvas id="cNew" class="big" width="384" height="384"></canvas></div>
+    </div>
+    <div class="view" style="margin-top:10px">
+      <div class="row"><b>Colour groups</b><span class="dim">biggest first · click one (or click the picture) to add it to the selected rule</span></div>
+      <div class="row">Groups <input id="k" type="number" min="2" max="8" value="6" style="width:52px">
+        <label><input type="checkbox" id="showSel" checked> highlight what the selected rule affects</label></div>
+      <div id="groups" class="groups"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="savePng" disabled>Save texture</button>
+      <button id="addPack" disabled>Add to pack</button>
+      <button id="dlPack" disabled>Download pack (0)</button>
+      <button id="batch" disabled>Batch to pack…</button>
+      <button id="saveRules">Save rules</button>
+      <label class="filebtn">Load rules<input id="loadRules" type="file" accept=".json" hidden></label>
+    </div>
+    <div id="status" class="status"></div>
+  </section>
+
+  <aside class="side">
+    <div class="row"><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
+    <div class="row">Start from
+      <select id="preset"></select>
+      <button id="usePreset">Load preset</button>
+    </div>
+    <ul id="ruleList" class="rules"></ul>
+    <div class="row">
+      <button id="rAdd">Add</button><button id="rCopy">Copy</button><button id="rDel">Delete</button>
+      <button id="rUp">Up</button><button id="rDown">Down</button><button id="rToggle">On / off</button>
+    </div>
+    <div id="editor"></div>
+    <p class="help">Rules choose pixels by how they <i>originally</i> looked, so “group 2” always means the same part even after a rule above has recoloured it.
+      Nothing you open leaves your computer: the jar is read right here in the browser.</p>
+  </aside>
+</main>
+
+<dialog id="batchDlg">
+  <p>Species, separated by commas. Each one's plain texture gets the current rules and goes into the pack.</p>
+  <textarea id="batchList" rows="3" style="width:100%">pikachu, bulbasaur, gastly, eevee, onix</textarea>
+  <div class="row" style="justify-content:flex-end"><button id="batchCancel">Cancel</button><button id="batchGo">Go</button></div>
+</dialog>
+
+<script>
+"use strict";
+// =====================================================================================================
+// Recolour engine. Kept free of the page so the same maths can be mirrored in the Python lab and the mod.
+// =====================================================================================================
+
+const MAIN = ["#5c8ce6", "#e8eefa", "#3a3e70", "#ffc454", "#9670dc", "#64d2b4", "#f08cb4", "#c8a064"];
+const DUSK_STOPS = [[0, "#281848"], [30, "#783c96"], [55, "#f078be"], [75, "#ffaad7"], [88, "#82e1f0"], [100, "#ebffff"]];
+const ACTIONS = {
+  paint: "Paint (one colour, keeps shading)",
+  colourise: "Colourise (take a colour's hue)",
+  gradient: "Gradient map (by brightness)",
+  hue: "Hue shift",
+  saturation: "Saturation",
+  lightness: "Lighten / darken",
+  glow: "Glow",
+  channels: "Swap channels",
+  invert: "Invert brightness",
+  keep: "Leave alone",
+};
+
+function hexRgb(h) { h = h.replace("#", ""); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); }
+function rgbHex(c) { return "#" + c.map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join(""); }
+function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+function rgbToHsv(r, g, b) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 1e-6) {
+    if (mx === r) h = ((g - b) / d) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+    h /= 6; if (h < 0) h += 1;
+  }
+  return [h, mx > 1e-6 ? d / mx : 0, mx];
+}
+function hsvToRgb(h, s, v) {
+  h = ((h % 1) + 1) % 1 * 6;
+  const i = Math.floor(h) % 6, f = h - Math.floor(h), p = v * (1 - s), q = v * (1 - s * f), t = v * (1 - s * (1 - f));
+  return [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i];
+}
+function median(arr) { if (!arr.length) return 0; const s = Float32Array.from(arr).sort(); return s[s.length >> 1]; }
+
+/** Stretched brightness: the texture's own darkest and brightest (ignoring the extreme 2%) become 0 and 1. */
+function stretched(lum, idx) {
+  if (!idx.length) return () => 0;
+  const v = Float32Array.from(idx, i => lum[i]).sort();
+  const n = v.length, lo = v[Math.floor(n / 50)], hi = v[n - 1 - Math.floor(n / 50)], span = Math.max(hi - lo, 1 / 255);
+  return x => clamp01((x - lo) / span);
+}
+
+class Texture {
+  /** data: RGBA bytes (ImageData.data), w, h */
+  constructor(data, w, h, groups = 6) {
+    this.w = w; this.h = h; const n = w * h; this.n = n;
+    this.r = new Float32Array(n); this.g = new Float32Array(n); this.b = new Float32Array(n); this.a = new Uint8Array(n);
+    this.H = new Float32Array(n); this.S = new Float32Array(n); this.V = new Float32Array(n); this.lum = new Float32Array(n);
+    this.idx = [];
+    for (let i = 0; i < n; i++) {
+      const r = data[i * 4] / 255, g = data[i * 4 + 1] / 255, b = data[i * 4 + 2] / 255;
+      this.r[i] = r; this.g[i] = g; this.b[i] = b; this.a[i] = data[i * 4 + 3];
+      const [H, S, V] = rgbToHsv(r, g, b); this.H[i] = H; this.S[i] = S; this.V[i] = V;
+      this.lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+      if (this.a[i] > 0) this.idx.push(i);
+    }
+    const st = stretched(this.lum, this.idx);
+    this.bright = new Float32Array(n); for (const i of this.idx) this.bright[i] = st(this.lum[i]);
+    this.split(groups);
+  }
+
+  /** Splits the pixels into k colour groups (mostly by hue and saturation), biggest first. Deterministic. */
+  split(k) {
+    const idx = this.idx, m = idx.length;
+    this.groups = new Int16Array(this.n).fill(-1);
+    if (!m) { this.k = 0; this.info = []; return; }
+    const X = new Float32Array(m * 3);
+    for (let j = 0; j < m; j++) {
+      const i = idx[j], a = this.H[i] * Math.PI * 2, s = this.S[i];
+      X[j * 3] = Math.cos(a) * s; X[j * 3 + 1] = Math.sin(a) * s; X[j * 3 + 2] = this.V[i] * 0.45;
+    }
+    // start: the average colour, then repeatedly the pixel furthest from every centre so far
+    let C = [[0, 0, 0]];
+    for (let j = 0; j < m; j++) for (let d = 0; d < 3; d++) C[0][d] += X[j * 3 + d] / m;
+    const near = new Float32Array(m).fill(Infinity);
+    const dist = (j, c) => { const a = X[j * 3] - c[0], b = X[j * 3 + 1] - c[1], e = X[j * 3 + 2] - c[2]; return a * a + b * b + e * e; };
+    while (C.length < k) {
+      let best = -1, bd = 1e-9;
+      for (let j = 0; j < m; j++) { near[j] = Math.min(near[j], dist(j, C[C.length - 1])); if (near[j] > bd) { bd = near[j]; best = j; } }
+      if (best < 0) break;
+      C.push([X[best * 3], X[best * 3 + 1], X[best * 3 + 2]]);
+    }
+    k = C.length;
+    const lab = new Int16Array(m);
+    for (let it = 0; it < 40; it++) {
+      let moved = false;
+      for (let j = 0; j < m; j++) {
+        let bi = 0, bd = Infinity;
+        for (let c = 0; c < k; c++) { const d = dist(j, C[c]); if (d < bd) { bd = d; bi = c; } }
+        if (lab[j] !== bi) { lab[j] = bi; moved = true; }
+      }
+      const sum = Array.from({ length: k }, () => [0, 0, 0, 0]);
+      for (let j = 0; j < m; j++) { const s = sum[lab[j]]; s[0] += X[j * 3]; s[1] += X[j * 3 + 1]; s[2] += X[j * 3 + 2]; s[3]++; }
+      C = C.map((c, i) => sum[i][3] ? [sum[i][0] / sum[i][3], sum[i][1] / sum[i][3], sum[i][2] / sum[i][3]] : c);
+      if (!moved && it > 0) break;
+    }
+    const sizes = new Array(k).fill(0); for (let j = 0; j < m; j++) sizes[lab[j]]++;
+    const order = [...Array(k).keys()].sort((a, b) => sizes[b] - sizes[a] || a - b);
+    const rank = new Array(k); order.forEach((g, r) => rank[g] = r);
+    for (let j = 0; j < m; j++) this.groups[idx[j]] = rank[lab[j]];
+    this.k = k;
+    this.info = order.map((_, r) => {
+      const mine = idx.filter(i => this.groups[i] === r);
+      const avg = [0, 0, 0]; let s = 0, v = 0;
+      for (const i of mine) { avg[0] += this.r[i]; avg[1] += this.g[i]; avg[2] += this.b[i]; s += this.S[i]; v += this.V[i]; }
+      const c = mine.length || 1;
+      return { share: mine.length / m, colour: avg.map(x => x / c), sat: s / c, val: v / c, medianVal: median(mine.map(i => this.V[i])) };
+    });
+  }
+
+  /** The most vivid small group or two: eyes, gems, markings. */
+  vividGroups() {
+    const score = this.info.map(i => i.sat * i.val / Math.sqrt(Math.max(i.share, 1e-4)));
+    const best = [...score.keys()].sort((a, b) => score[b] - score[a]);
+    const pick = new Set([best[0]]);
+    if (this.k > 3 && score[best[1]] > score[best[0]] * 0.6) pick.add(best[1]);
+    return pick;
+  }
+}
+
+function newRule(action = "paint") {
+  return { on: true, groups: [], vivid: false, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
+    action, colour: "#5c8ce6", shading: 100, degrees: 120, amount: 50, order: "brg", stops: [[0, "#202040"], [100, "#f0f0ff"]], strength: 100 };
+}
+const PRESETS = {
+  "Dusk": () => [{ ...newRule("gradient"), stops: DUSK_STOPS.map(s => [...s]), strength: 80 }],
+  "Main / second / accent": () => [{ ...newRule("keep"), sat: [0, 40], bright: [0, 15] },
+    ...MAIN.slice(0, 6).map((c, g) => ({ ...newRule(), groups: [g + 1], untouched: true, colour: c }))],
+  "Silver + glow": () => [{ ...newRule("glow"), vivid: true, colour: "#ff5290" },
+    { ...newRule("gradient"), untouched: true, stops: [[0, "#1f1f2a"], [100, "#dce0f5"]] }],
+  "Hue rotation": () => [{ ...newRule("hue"), degrees: 150 }],
+  "Channel swap": () => [{ ...newRule("channels"), order: "brg" }],
+  "Negative": () => [newRule("invert")],
+  "Blank": () => [newRule()],
+};
+
+function ruleText(r, i) {
+  const who = [];
+  if (r.groups.length) who.push("group " + r.groups.join(", "));
+  if (r.vivid) who.push("vivid accents");
+  if (!r.any_hue) who.push(`hue ${r.hue[0]}–${r.hue[1]}`);
+  if (r.sat[0] !== 0 || r.sat[1] !== 100) who.push(`sat ${r.sat[0]}–${r.sat[1]}`);
+  if (r.bright[0] !== 0 || r.bright[1] !== 100) who.push(`bright ${r.bright[0]}–${r.bright[1]}`);
+  if (r.untouched) who.push("the rest");
+  let what = ACTIONS[r.action].split(" (")[0];
+  if (["paint", "colourise", "glow"].includes(r.action)) what += " " + r.colour;
+  if (r.action === "hue") what += ` ${r.degrees}°`;
+  if (["saturation", "lightness"].includes(r.action)) what += ` ${r.amount > 0 ? "+" : ""}${r.amount}`;
+  return `${i + 1}. ${who.join(" & ") || "everything"} → ${what}${r.strength !== 100 ? `  ${r.strength}%` : ""}`;
+}
+
+/** Which pixels a rule picks (indices), judged by how they originally looked. */
+function selection(tex, r, touched) {
+  const out = [];
+  const groups = r.groups.length ? new Set(r.groups.map(g => g - 1)) : null;
+  const vivid = r.vivid ? tex.vividGroups() : null;
+  const [h0, h1] = r.hue;
+  for (const i of tex.idx) {
+    if (groups && !groups.has(tex.groups[i])) continue;
+    if (vivid && !vivid.has(tex.groups[i])) continue;
+    const s = tex.S[i] * 100;
+    if (!r.any_hue) {
+      const h = tex.H[i] * 360;
+      if (s <= 8) continue;                                   // greys have no real hue
+      if (h0 <= h1 ? (h < h0 || h > h1) : (h < h0 && h > h1)) continue;
+    }
+    if (s < r.sat[0] || s > r.sat[1]) continue;
+    const b = tex.bright[i] * 100;
+    if (b < r.bright[0] || b > r.bright[1]) continue;
+    if (r.untouched && touched[i]) continue;
+    out.push(i);
+  }
+  return out;
+}
+
+/** Works out the new colour of each selected pixel. cur: [r,g,b] Float32Arrays. Returns a function i -> [r,g,b]. */
+function action(tex, r, cur, sel) {
+  const [R, G, B] = cur;
+  switch (r.action) {
+    case "paint": {
+      const med = Math.max(median(sel.map(i => tex.V[i])), 1e-3), col = hexRgb(r.colour), k = r.shading / 100;
+      return i => {
+        if (tex.V[i] > 0.97 && tex.S[i] < 0.06) return [R[i], G[i], B[i]];       // keep white shines white
+        const sc = Math.min(1.6, Math.max(0.3, 1 + (tex.V[i] / med - 1) * k));
+        return col.map(c => clamp01(c * sc));
+      };
+    }
+    case "colourise": {
+      const [ch, cs] = rgbToHsv(...hexRgb(r.colour));
+      return i => hsvToRgb(ch, cs, rgbToHsv(R[i], G[i], B[i])[2]);
+    }
+    case "gradient": {
+      const lum = i => 0.299 * R[i] + 0.587 * G[i] + 0.114 * B[i];
+      const vals = Float32Array.from(sel, lum).sort(); const n = vals.length;
+      const lo = vals[Math.floor(n / 50)], hi = vals[n - 1 - Math.floor(n / 50)], span = Math.max(hi - lo, 1 / 255);
+      const stops = [...r.stops].sort((a, b) => a[0] - b[0]).map(([p, c]) => [p / 100, hexRgb(c)]);
+      return i => {
+        const t = clamp01((lum(i) - lo) / span);
+        if (t <= stops[0][0]) return stops[0][1];
+        for (let s = 0; s < stops.length - 1; s++) {
+          const [pa, ca] = stops[s], [pb, cb] = stops[s + 1];
+          if (t <= pb) { const f = pb > pa ? (t - pa) / (pb - pa) : 0; return ca.map((c, d) => c + (cb[d] - c) * f); }
+        }
+        return stops[stops.length - 1][1];
+      };
+    }
+    case "hue": return i => { const [h, s, v] = rgbToHsv(R[i], G[i], B[i]); return hsvToRgb(h + r.degrees / 360, s, v); };
+    case "saturation": {
+      const k = r.amount / 100;
+      return i => { const [h, s, v] = rgbToHsv(R[i], G[i], B[i]); return hsvToRgb(h, clamp01(k > 0 ? s + (1 - s) * k : s * (1 + k)), v); };
+    }
+    case "lightness": {
+      const k = r.amount / 100;
+      return i => [R[i], G[i], B[i]].map(c => k > 0 ? c + (1 - c) * k : c * (1 + k));
+    }
+    case "glow": {
+      const med = Math.max(median(sel.map(i => tex.V[i])), 1e-3), col = hexRgb(r.colour);
+      return i => { const sc = Math.min(1.3, Math.max(0.5, tex.V[i] / med)); return col.map(c => clamp01(c * sc + 0.08)); };
+    }
+    case "channels": {
+      const ix = [...r.order].map(ch => "rgb".indexOf(ch));
+      return i => { const c = [R[i], G[i], B[i]]; return ix.map(j => c[j]); };
+    }
+    case "invert": return i => { const [h, s, v] = rgbToHsv(1 - R[i], 1 - G[i], 1 - B[i]); return hsvToRgb(h + 0.5, s, v); };
+    default: return i => [R[i], G[i], B[i]];
+  }
+}
+
+/** Runs the rules top to bottom. Returns RGBA bytes. */
+function applyRules(tex, rules) {
+  const cur = [Float32Array.from(tex.r), Float32Array.from(tex.g), Float32Array.from(tex.b)];
+  const touched = new Uint8Array(tex.n);
+  for (const r of rules) {
+    if (!r.on) continue;
+    const sel = selection(tex, r, touched);
+    if (sel.length && r.action !== "keep") {
+      const f = action(tex, r, cur, sel), s = r.strength / 100;
+      const out = sel.map(f);                                   // work out everything first, then write
+      sel.forEach((i, j) => { for (let d = 0; d < 3; d++) cur[d][i] = cur[d][i] * (1 - s) + clamp01(out[j][d]) * s; });
+    }
+    for (const i of sel) touched[i] = 1;
+  }
+  return toBytes(tex, cur);
+}
+function selectedBy(tex, rules, at) {
+  const touched = new Uint8Array(tex.n);
+  for (let j = 0; j <= at && j < rules.length; j++) {
+    const sel = selection(tex, rules[j], touched);
+    if (j === at) return sel;
+    if (rules[j].on) for (const i of sel) touched[i] = 1;
+  }
+  return [];
+}
+function toBytes(tex, [R, G, B]) {
+  const out = new Uint8ClampedArray(tex.n * 4);
+  for (let i = 0; i < tex.n; i++) { out[i * 4] = R[i] * 255; out[i * 4 + 1] = G[i] * 255; out[i * 4 + 2] = B[i] * 255; out[i * 4 + 3] = tex.a[i]; }
+  return out;
+}
+function groupBytes(tex) {
+  const cols = MAIN.map(hexRgb), out = new Uint8ClampedArray(tex.n * 4);
+  for (const i of tex.idx) { const c = cols[tex.groups[i] % cols.length]; out[i * 4] = c[0] * 255; out[i * 4 + 1] = c[1] * 255; out[i * 4 + 2] = c[2] * 255; out[i * 4 + 3] = tex.a[i]; }
+  return out;
+}
+
+// =====================================================================================================
+// Reading and writing zips (a jar is a zip) with the browser's own deflate, no libraries.
+// =====================================================================================================
+
+async function readZip(file) {
+  const buf = await file.arrayBuffer(), dv = new DataView(buf);
+  let eocd = -1;
+  for (let p = buf.byteLength - 22; p >= Math.max(0, buf.byteLength - 70000); p--) if (dv.getUint32(p, true) === 0x06054b50) { eocd = p; break; }
+  if (eocd < 0) throw new Error("That doesn't look like a jar or zip file.");
+  let count = dv.getUint16(eocd + 10, true), cd = dv.getUint32(eocd + 16, true);
+  if (cd === 0xffffffff || count === 0xffff) {                     // zip64
+    const loc = dv.getUint32(eocd - 20, true) === 0x07064b50 ? Number(dv.getBigUint64(eocd - 12, true)) : -1;
+    if (loc >= 0) { count = Number(dv.getBigUint64(loc + 32, true)); cd = Number(dv.getBigUint64(loc + 48, true)); }
+  }
+  const dec = new TextDecoder(), entries = new Map();
+  let p = cd;
+  for (let e = 0; e < count; e++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true), name = dec.decode(new Uint8Array(buf, p + 46, nlen));
+    entries.set(name, { method, csize, off });
+    p += 46 + nlen + xlen + clen;
+  }
+  return {
+    names: [...entries.keys()],
+    async read(name) {
+      const en = entries.get(name); if (!en) return null;
+      const lh = en.off, start = lh + 30 + dv.getUint16(lh + 26, true) + dv.getUint16(lh + 28, true);
+      const raw = new Uint8Array(buf, start, en.csize);
+      if (en.method === 0) return new Blob([raw]);
+      const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      return await new Response(stream).blob();
+    },
+  };
+}
+
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+
+/** files: [[path, Uint8Array]] -> Blob of a (stored, uncompressed) zip */
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  for (const [path, data] of files) {
+    const name = enc.encode(path), crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(8, 0, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true);
+    parts.push(lh, name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true);
+    ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    central.push(ch, name);
+    off += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((s, x) => s + (x.byteLength ?? x.length), 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, end], { type: "application/zip" });
+}
+
+// =====================================================================================================
+// The page
+// =====================================================================================================
+
+const $ = id => document.getElementById(id);
+const state = { src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
+
+function status(t) { $("status").textContent = t; }
+
+async function decode(blob) {
+  const bmp = await createImageBitmap(blob);
+  const c = new OffscreenCanvas(bmp.width, bmp.height), x = c.getContext("2d");
+  x.drawImage(bmp, 0, 0);
+  return x.getImageData(0, 0, bmp.width, bmp.height);
+}
+async function toPng(bytes, w, h) {
+  const c = new OffscreenCanvas(w, h);
+  c.getContext("2d").putImageData(new ImageData(bytes, w, h), 0, 0);
+  return new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+}
+function download(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---- opening things
+async function openJar(file) {
+  try {
+    status("Reading " + file.name + "…");
+    const z = await readZip(file);
+    const files = z.names.filter(n => n.endsWith(".png") && n.includes("/textures/pokemon/"));
+    if (!files.length) throw new Error("No Pokémon textures in that file. Is it the Cobblemon jar?");
+    state.src = { read: p => z.read(p) }; state.files = files;
+    $("srcInfo").textContent = `${file.name} · ${files.length} textures`;
+    $("species").disabled = false; $("species").focus();
+    status("Type a species to search.");
+  } catch (e) { status(e.message); }
+}
+function openPngs(list) {
+  const map = new Map([...list].filter(f => f.name.toLowerCase().endsWith(".png")).map(f => [f.name, f]));
+  if (!map.size) return;
+  state.src = { read: async p => map.get(p) }; state.files = [...map.keys()];
+  $("srcInfo").textContent = `${map.size} PNG${map.size > 1 ? "s" : ""}`;
+  $("species").disabled = false;
+  load(state.files[0]);
+}
+function find(q) {
+  q = q.toLowerCase().trim(); if (!q) return [];
+  const base = p => p.split("/").pop().toLowerCase();
+  return state.files.filter(p => base(p).includes(q)).sort((a, b) => (base(a) !== q + ".png") - (base(b) !== q + ".png") || a.localeCompare(b)).slice(0, 80);
+}
+async function load(path) {
+  try {
+    const img = await decode(await state.src.read(path));
+    state.path = path;
+    state.tex = new Texture(img.data, img.width, img.height, +$("k").value);
+    state.hiGroup = null;
+    $("texName").textContent = path.split("/").pop();
+    $("sizeInfo").textContent = `${img.width}×${img.height}`;
+    ["savePng", "addPack", "batch"].forEach(id => $(id).disabled = false);
+    drawGroups(); render();
+    status("");
+  } catch (e) { status("Couldn't open that texture: " + e.message); }
+}
+
+// ---- drawing
+function paint(canvas, bytes, overlay) {
+  const t = state.tex, c = new OffscreenCanvas(t.w, t.h), x = c.getContext("2d");
+  x.putImageData(new ImageData(bytes, t.w, t.h), 0, 0);
+  if (overlay) {
+    const o = new ImageData(t.w, t.h);
+    for (const i of overlay) { o.data[i * 4] = 255; o.data[i * 4 + 1] = 255; o.data[i * 4 + 2] = 255; o.data[i * 4 + 3] = 120; }
+    const c2 = new OffscreenCanvas(t.w, t.h); c2.getContext("2d").putImageData(o, 0, 0); x.drawImage(c2, 0, 0);
+  }
+  const g = canvas.getContext("2d"), sc = Math.min(canvas.width / t.w, canvas.height / t.h);
+  g.imageSmoothingEnabled = false; g.clearRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(c, 0, 0, t.w * sc, t.h * sc);
+}
+let pending = false;
+function render() {
+  if (!state.tex || pending) return;
+  pending = true;
+  requestAnimationFrame(() => {
+    pending = false;
+    const t = state.tex;
+    const orig = new Uint8ClampedArray(t.n * 4);
+    for (let i = 0; i < t.n; i++) { orig[i * 4] = t.r[i] * 255; orig[i * 4 + 1] = t.g[i] * 255; orig[i * 4 + 2] = t.b[i] * 255; orig[i * 4 + 3] = t.a[i]; }
+    let ov = null;
+    if (state.hiGroup !== null) ov = t.idx.filter(i => t.groups[i] === state.hiGroup);
+    else if ($("showSel").checked && state.rules.length) ov = selectedBy(t, state.rules, state.cur);
+    paint($("cOrig"), orig, ov);
+    state.result = applyRules(t, state.rules);
+    paint($("cNew"), $("showGroups").checked ? groupBytes(t) : state.result, null);
+  });
+}
+function drawGroups() {
+  const box = $("groups"); box.innerHTML = "";
+  if (!state.tex) return;
+  const r = state.rules[state.cur];
+  state.tex.info.forEach((g, i) => {
+    const d = document.createElement("div");
+    d.className = "group" + (r && r.groups.includes(i + 1) ? " hi" : "");
+    d.innerHTML = `<b>${i + 1}</b><span class="chip" style="background:${rgbHex(g.colour)}"></span><span class="dim">${(g.share * 100).toFixed(1)}%</span>`;
+    d.title = "Click to add or remove from the selected rule";
+    d.onclick = () => toggleGroup(i + 1);
+    d.onmouseenter = () => { state.hiGroup = i; render(); };
+    d.onmouseleave = () => { state.hiGroup = null; render(); };
+    box.appendChild(d);
+  });
+}
+function toggleGroup(g) {
+  const r = state.rules[state.cur]; if (!r) return;
+  r.groups = r.groups.includes(g) ? r.groups.filter(x => x !== g) : [...r.groups, g].sort((a, b) => a - b);
+  refresh();
+  status(`Rule ${state.cur + 1} affects ${r.groups.length ? "group " + r.groups.join(", ") : "any group"}.`);
+}
+
+// ---- the rule list and editor
+function refresh() { drawList(); drawEditor(); drawGroups(); render(); }
+function drawList() {
+  const ul = $("ruleList"); ul.innerHTML = "";
+  state.rules.forEach((r, i) => {
+    const li = document.createElement("li");
+    li.textContent = ruleText(r, i);
+    li.className = (i === state.cur ? "on " : "") + (r.on ? "" : "off");
+    li.onclick = () => { state.cur = i; refresh(); };
+    ul.appendChild(li);
+  });
+}
+function el(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; }
+function drawEditor() {
+  const ed = $("editor"); ed.innerHTML = "";
+  const r = state.rules[state.cur]; if (!r) return;
+  const upd = (fn, full) => e => { fn(e); full ? refresh() : (drawList(), drawGroups(), render()); };
+
+  const who = el(`<fieldset><legend>Rule ${state.cur + 1}: which pixels</legend></fieldset>`);
+  const gRow = el(`<div class="row">Groups <input type="text" style="width:90px" placeholder="any" value="${r.groups.join(", ")}"><span class="dim">or click groups / the picture</span></div>`);
+  gRow.querySelector("input").onchange = upd(e => { r.groups = [...new Set(e.target.value.split(",").map(s => parseInt(s)).filter(n => n >= 1 && n <= 8))].sort((a, b) => a - b); }, true);
+  who.append(gRow);
+  const checks = el(`<div class="row"></div>`);
+  for (const [key, label] of [["vivid", "Vivid accents (auto)"], ["untouched", "Only what earlier rules didn't change"], ["any_hue", "Any hue"]]) {
+    const c = el(`<label><input type="checkbox" ${r[key] ? "checked" : ""}> ${label}</label>`);
+    c.querySelector("input").onchange = upd(e => r[key] = e.target.checked, true);
+    checks.append(c);
+  }
+  who.append(checks);
+  const rng = (label, key, top, disabled) => {
+    const d = el(`<div class="range"><span>${label}</span><input type="range" min="0" max="${top}" value="${r[key][0]}" ${disabled ? "disabled" : ""}><span>${r[key][0]}</span><input type="range" min="0" max="${top}" value="${r[key][1]}" ${disabled ? "disabled" : ""}><span>${r[key][1]}</span></div>`);
+    const ins = d.querySelectorAll("input"), outs = d.querySelectorAll("span");
+    ins.forEach((inp, k) => inp.oninput = upd(e => { r[key][k] = +e.target.value; outs[k + 1].textContent = e.target.value; }));
+    return d;
+  };
+  who.append(rng("Hue (0–360)", "hue", 360, r.any_hue), rng("Saturation %", "sat", 100), rng("Brightness %", "bright", 100));
+  ed.append(who);
+
+  const what = el(`<fieldset><legend>does</legend></fieldset>`);
+  const sel = el(`<select>${Object.entries(ACTIONS).map(([k, v]) => `<option value="${k}" ${k === r.action ? "selected" : ""}>${v}</option>`).join("")}</select>`);
+  sel.onchange = upd(e => r.action = e.target.value, true);
+  what.append(el(`<div class="row"></div>`)); what.lastChild.append(sel);
+  const slider = (label, key, lo, hi) => {
+    const d = el(`<div class="slider"><span>${label}</span><input type="range" min="${lo}" max="${hi}" value="${r[key]}"><span>${r[key]}</span></div>`);
+    d.querySelector("input").oninput = upd(e => { r[key] = +e.target.value; d.lastChild.textContent = e.target.value; });
+    return d;
+  };
+  if (["paint", "colourise", "glow"].includes(r.action)) {
+    const c = el(`<div class="row">Colour <input type="color" value="${r.colour}"></div>`);
+    c.querySelector("input").oninput = upd(e => r.colour = e.target.value);
+    what.append(c);
+  }
+  if (r.action === "paint") what.append(slider("Shading %", "shading", 0, 200));
+  if (r.action === "hue") what.append(slider("Degrees", "degrees", -180, 180));
+  if (["saturation", "lightness"].includes(r.action)) what.append(slider("Amount", "amount", -100, 100));
+  if (r.action === "channels") {
+    const o = el(`<div class="row">New order <select>${["rgb", "rbg", "grb", "gbr", "brg", "bgr"].map(x => `<option ${x === r.order ? "selected" : ""}>${x}</option>`).join("")}</select><span class="dim">from r, g, b</span></div>`);
+    o.querySelector("select").onchange = upd(e => r.order = e.target.value);
+    what.append(o);
+  }
+  if (r.action === "gradient") {
+    r.stops.sort((a, b) => a[0] - b[0]);
+    const box = el(`<div><div class="row dim">Dark → light. Each colour sits at a brightness %.</div><div class="stops"></div></div>`);
+    const st = box.querySelector(".stops");
+    r.stops.forEach((s, k) => {
+      const d = el(`<span><input type="color" value="${s[1]}"> <input type="number" min="0" max="100" value="${s[0]}" style="width:52px"></span>`);
+      const [col, pos] = d.querySelectorAll("input");
+      col.oninput = upd(e => s[1] = e.target.value);
+      pos.onchange = upd(e => s[0] = Math.max(0, Math.min(100, +e.target.value)), true);
+      st.append(d);
+    });
+    const add = el(`<button title="Add a colour">+</button>`), del = el(`<button title="Remove a colour">−</button>`);
+    add.onclick = upd(() => {
+      if (r.stops.length >= 8) return;
+      const a = r.stops[r.stops.length - 2] || [0, "#000000"], b = r.stops[r.stops.length - 1];
+      r.stops.splice(r.stops.length - 1, 0, [Math.round((a[0] + b[0]) / 2), rgbHex(hexRgb(a[1]).map((v, i) => (v + hexRgb(b[1])[i]) / 2))]);
+    }, true);
+    del.onclick = upd(() => { if (r.stops.length > 2) r.stops.splice(r.stops.length >> 1, 1); }, true);
+    st.append(add, del);
+    what.append(box);
+  }
+  what.append(slider("Strength %", "strength", 0, 100));
+  ed.append(what);
+}
+
+// ---- wiring
+$("jar").onchange = e => e.target.files[0] && openJar(e.target.files[0]);
+$("pngs").onchange = e => openPngs(e.target.files);
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("drop"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drop"); });
+document.addEventListener("drop", e => {
+  e.preventDefault(); document.body.classList.remove("drop");
+  const fs = [...e.dataTransfer.files]; if (!fs.length) return;
+  if (/\.(jar|zip)$/i.test(fs[0].name)) openJar(fs[0]); else openPngs(fs);
+});
+$("species").oninput = () => {
+  const res = $("results"), hits = find($("species").value);
+  res.innerHTML = ""; res.style.display = hits.length ? "block" : "none";
+  for (const p of hits) {
+    const d = document.createElement("div"); d.textContent = p.replace(/^.*textures\/pokemon\//, "");
+    d.onclick = () => { res.style.display = "none"; load(p); };
+    res.appendChild(d);
+  }
+};
+$("species").onkeydown = e => { if (e.key === "Enter") { const h = find($("species").value); if (h.length) { $("results").style.display = "none"; load(h[0]); } } };
+document.addEventListener("click", e => { if (!e.target.closest("#results") && e.target !== $("species")) $("results").style.display = "none"; });
+
+$("k").onchange = () => { if (state.tex) { state.tex.split(Math.max(2, Math.min(8, +$("k").value))); refresh(); } };
+$("showGroups").onchange = render; $("showSel").onchange = render;
+for (const id of ["cOrig", "cNew"]) $(id).onclick = e => {
+  const t = state.tex; if (!t) return;
+  const cv = e.target, rect = cv.getBoundingClientRect(), sc = Math.min(cv.width / t.w, cv.height / t.h) * rect.width / cv.width;
+  const x = Math.floor((e.clientX - rect.left) / sc), y = Math.floor((e.clientY - rect.top) / sc);
+  if (x < 0 || y < 0 || x >= t.w || y >= t.h) return;
+  const g = t.groups[y * t.w + x]; if (g >= 0) toggleGroup(g + 1);
+};
+
+const pre = $("preset"); Object.keys(PRESETS).forEach(n => pre.append(new Option(n, n)));
+pre.value = "Main / second / accent";
+$("usePreset").onclick = () => { state.rules = PRESETS[pre.value](); state.cur = 0; refresh(); };
+$("rAdd").onclick = () => { state.rules.splice(state.cur + 1, 0, newRule()); state.cur = Math.min(state.cur + 1, state.rules.length - 1); refresh(); };
+$("rCopy").onclick = () => { const r = state.rules[state.cur]; if (r) { state.rules.splice(state.cur + 1, 0, JSON.parse(JSON.stringify(r))); state.cur++; refresh(); } };
+$("rDel").onclick = () => { if (state.rules.length) { state.rules.splice(state.cur, 1); state.cur = Math.max(0, state.cur - 1); refresh(); } };
+$("rUp").onclick = () => { const i = state.cur; if (i > 0) { [state.rules[i - 1], state.rules[i]] = [state.rules[i], state.rules[i - 1]]; state.cur--; refresh(); } };
+$("rDown").onclick = () => { const i = state.cur; if (i < state.rules.length - 1) { [state.rules[i + 1], state.rules[i]] = [state.rules[i], state.rules[i + 1]]; state.cur++; refresh(); } };
+$("rToggle").onclick = () => { const r = state.rules[state.cur]; if (r) { r.on = !r.on; refresh(); } };
+
+const baseName = () => state.path.split("/").pop().replace(/\.png$/i, "");
+const packPath = p => p.includes("assets/") ? p.slice(p.indexOf("assets/")) : "assets/cobblemon/textures/pokemon/" + p.split("/").pop();
+$("savePng").onclick = async () => download(new Blob([await toPng(state.result, state.tex.w, state.tex.h)], { type: "image/png" }), baseName() + "_recolour.png");
+function packCount() { $("dlPack").textContent = `Download pack (${state.pack.size})`; $("dlPack").disabled = !state.pack.size; }
+$("addPack").onclick = async () => {
+  state.pack.set(packPath(state.path), await toPng(state.result, state.tex.w, state.tex.h)); packCount();
+  status(`Added ${baseName()} to the pack.`);
+};
+$("dlPack").onclick = () => {
+  const meta = new TextEncoder().encode(JSON.stringify({ pack: { pack_format: 34, description: "Form Palette Lab test textures" } }, null, 2));
+  download(makeZip([["pack.mcmeta", meta], ...state.pack]), "form_lab_pack.zip");
+  status("Put form_lab_pack.zip in .minecraft/resourcepacks, turn it on, and press F3+T after changes.");
+};
+$("batch").onclick = () => $("batchDlg").showModal();
+$("batchCancel").onclick = () => $("batchDlg").close();
+$("batchGo").onclick = async () => {
+  $("batchDlg").close();
+  const done = [];
+  for (const s of $("batchList").value.split(",").map(x => x.trim()).filter(Boolean)) {
+    const hit = find(s)[0]; if (!hit) continue;
+    status(`Recolouring ${s}…`);
+    const img = await decode(await state.src.read(hit));
+    const t = new Texture(img.data, img.width, img.height, +$("k").value);
+    state.pack.set(packPath(hit), await toPng(applyRules(t, state.rules), t.w, t.h)); done.push(s);
+  }
+  packCount(); status(`Added ${done.length} to the pack: ${done.join(", ")}`);
+};
+$("saveRules").onclick = () => download(new Blob([JSON.stringify({ method: "rules", groups: +$("k").value, rules: state.rules }, null, 2)], { type: "application/json" }), "palette.json");
+$("loadRules").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!Array.isArray(d.rules)) throw new Error("no rules in that file");
+    state.rules = d.rules.map(r => ({ ...newRule(), ...r })); state.cur = 0;
+    if (d.groups) { $("k").value = d.groups; state.tex && state.tex.split(+d.groups); }
+    refresh(); status("Loaded " + f.name);
+  } catch (err) { status("Couldn't load that: " + err.message); }
+  e.target.value = "";
+};
+refresh();
+</script>
+</body>
+</html>
