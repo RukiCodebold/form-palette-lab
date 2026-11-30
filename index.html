@@ -93,7 +93,7 @@
   <section>
     <div class="views">
       <div class="view"><div class="label"><span>Original</span><span id="sizeInfo"></span></div><canvas id="cOrig" class="big" width="384" height="384"></canvas></div>
-      <div class="view"><div class="label"><span>Recoloured</span><label><input type="checkbox" id="showGroups"> show groups</label></div><canvas id="cNew" class="big" width="384" height="384"></canvas></div>
+      <div class="view"><div class="label"><span>Recoloured</span><span><label title="Draw the glowing layers (eyes and the like) on top of both pictures"><input type="checkbox" id="showLayers" checked> glowing layers</label> <label><input type="checkbox" id="showGroups"> show groups</label></span></div><canvas id="cNew" class="big" width="384" height="384"></canvas></div>
     </div>
     <div class="view view3d empty">
       <div class="row">
@@ -590,9 +590,13 @@ async function load(path) {
 }
 
 // ---- drawing
-function paint(canvas, bytes, overlay) {
+function paint(canvas, bytes, overlay, layers) {
   const t = state.tex, c = new OffscreenCanvas(t.w, t.h), x = c.getContext("2d");
   x.putImageData(new ImageData(bytes, t.w, t.h), 0, 0);
+  for (const l of layers || []) {             // glowing layers on top, stretched to fit if they're a different size
+    const lc = new OffscreenCanvas(l.w, l.h); lc.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(l.bytes), l.w, l.h), 0, 0);
+    x.imageSmoothingEnabled = false; x.drawImage(lc, 0, 0, t.w, t.h);
+  }
   if (overlay) {
     const o = new ImageData(t.w, t.h);
     for (const i of overlay) { o.data[i * 4] = 255; o.data[i * 4 + 1] = 255; o.data[i * 4 + 2] = 255; o.data[i * 4 + 3] = 120; }
@@ -614,10 +618,10 @@ function render() {
     let ov = null;
     if (state.hiGroup !== null) ov = t.idx.filter(i => t.groups[i] === state.hiGroup);
     else if ($("showSel").checked && state.rules.length) ov = selectedBy(t, state.rules, state.cur);
-    paint($("cOrig"), orig, ov);
     state.result = applyRules(t, state.rules);
-    paint($("cNew"), $("showGroups").checked ? groupBytes(t) : state.result, null);
-    View3D.texture(state.result, t.w, t.h);
+    const lay = View3D.texture(state.result, t.w, t.h), withLayers = $("showLayers").checked && !$("showGroups").checked;
+    paint($("cOrig"), orig, ov, withLayers ? lay.orig : null);
+    paint($("cNew"), $("showGroups").checked ? groupBytes(t) : state.result, null, withLayers ? lay.now : null);
   });
 }
 function drawGroups() {
@@ -757,7 +761,7 @@ $("species").onkeydown = e => { if (e.key === "Enter") { const h = find($("speci
 document.addEventListener("click", e => { if (!e.target.closest("#results") && e.target !== $("species")) $("results").style.display = "none"; });
 
 $("k").onchange = () => { if (state.tex) { state.tex.split(Math.max(2, Math.min(8, +$("k").value))); refresh(); } };
-$("showGroups").onchange = render; $("showSel").onchange = render;
+$("showGroups").onchange = render; $("showLayers").onchange = render; $("showSel").onchange = render;
 for (const id of ["cOrig", "cNew"]) $(id).onclick = e => {
   const t = state.tex; if (!t) return;
   const cv = e.target, rect = cv.getBoundingClientRect(), sc = Math.min(cv.width / t.w, cv.height / t.h) * rect.width / cv.width;
@@ -825,6 +829,6 @@ $("loadRules").onchange = async e => {
 };
 refresh();
 </script>
-<script src="view3d.js"></script>
+<script src="view3d.js?v=20261130b"></script>
 </body>
 </html>

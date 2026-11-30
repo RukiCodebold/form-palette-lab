@@ -134,7 +134,7 @@ const View3D = (() => {
           const model = v.model || first.model, poser = v.poser || first.poser;
           if (!model) continue;
           const layers = (v.layers || first.layers || []).filter(l => typeof l.texture === "string");
-          const entry = { model, poser, layers, aspects: v.aspects || [], root: rootOf(p) };
+          const entry = { model, poser, layers, aspects: v.aspects || [], root: rootOf(p), texture: typeof v.texture === "string" ? v.texture : first.texture };
           if (typeof v.texture === "string") add(idx.textures, v.texture, entry);
           for (const l of v.layers || []) if (typeof l.texture === "string") add(idx.textures, l.texture, { ...entry, layer: true });
         }
@@ -275,7 +275,7 @@ const View3D = (() => {
 
   // ---------------------------------------------------------------- state and drawing
   const cam = { yaw: -0.55, pitch: 0.22, dist: 60, target: [0, 10, 0], home: null };
-  let origFor = null, model = null, poses = {}, anims = [], playing = true, t0 = performance.now(), paused = 0, showOrig = false, token = 0, haveTex = false;
+  let direct = null, origFor = null, model = null, poses = {}, anims = [], playing = true, t0 = performance.now(), paused = 0, showOrig = false, token = 0, haveTex = false;
 
   function draw() {
     requestAnimationFrame(draw);
@@ -393,10 +393,17 @@ const View3D = (() => {
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) hold.addEventListener(ev, () => showOrig = false);
   hold.addEventListener("contextmenu", e => e.preventDefault());
 
+  function toOrig() {
+    const t = state.tex, o = new Uint8ClampedArray(t.n * 4);
+    for (let i = 0; i < t.n; i++) { o[i * 4] = t.r[i] * 255; o[i * 4 + 1] = t.g[i] * 255; o[i * 4 + 2] = t.b[i] * 255; o[i * 4 + 3] = t.a[i]; }
+    return o;
+  }
+
   /** Each extra layer with the rules applied, sorted into the main texture's colour groups. */
   function layerResults() {
     const on = document.getElementById("recolourLayers").checked, out = [];
     for (const l of layerTex) {
+      if (l === direct) continue;
       if (!on || !state.tex) { upload(l.tx, l.img.data, l.img.width, l.img.height); continue; }
       if (l.texFor !== state.tex || l.k !== state.tex.k) {
         l.tex = new Texture(l.img.data, l.img.width, l.img.height, state.tex.k, state.tex); l.texFor = state.tex; l.k = state.tex.k;
@@ -412,7 +419,7 @@ const View3D = (() => {
     source(z) { zip = z; idx = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar"); },
     /** Called when a texture is chosen. Finds its model and poses. */
     async show(path) {
-      const my = ++token; model = null; layerTex = []; haveTex = false; empty(true);
+      const my = ++token; model = null; layerTex = []; direct = null; haveTex = false; empty(true);
       if (!gl) { info("Your browser can't do 3D (no WebGL)"); return; }
       if (!zip) { info("3D needs the Cobblemon jar"); return; }
       try {
@@ -425,6 +432,16 @@ const View3D = (() => {
         if (!mp) { info("Model not found: " + modelName); return; }
         const built = buildModel(await json(mp)); if (my !== token) return;
         await loadPoses(entry, root, modelName); if (my !== token) return;
+        // opened a glowing layer itself: show it on top of its main texture (which stays as it is)
+        if (entry.layer && typeof entry.texture === "string") {
+          const bimg = await image(pathOf(entry.texture, root)) || await image(pathOf(entry.texture, ""));
+          if (bimg && my === token) {
+            upload(texMain, bimg.data, bimg.width, bimg.height); upload(texOrig, bimg.data, bimg.width, bimg.height);
+            const me = entry.layers.find(l => l.texture === keyOf(path));
+            direct = { tx: gl.createTexture(), orig: gl.createTexture(), lit: !(me && me.emissive), fresh: true };
+            layerTex.push(direct);
+          }
+        }
         // extra layers as they are in the jar: glowing parts (eyes and the like) and overlays
         if (!entry.layer) for (const l of entry.layers) {
           let lp = pathOf(l.texture, root), img = await image(lp);
@@ -436,21 +453,34 @@ const View3D = (() => {
         }
         document.getElementById("layerCount").textContent = layerTex.length ? `(${layerTex.length})` : "(none)";
         model = built; frame(); empty(false);
-        haveTex = !!state.result; if (state.result) View3D.texture(state.result, state.tex.w, state.tex.h);
+        haveTex = !!state.result; if (state.result) render();
         info(`${modelName} · ${Object.keys(poses).length} poses`);
       } catch (e) { info("Couldn't build the model: " + e.message); }
     },
     /** Called whenever the recolour changes. */
     texture(bytes, w, h) {
-      if (!gl || !state.tex) return;
+      const none = { orig: [], now: [] };
+      if (!gl || !state.tex) return none;
+      if (direct) {                                  // the texture being edited is itself a glowing layer
+        upload(direct.tx, bytes, w, h);
+        if (direct.fresh) { upload(direct.orig, toOrig(), w, h); direct.fresh = false; }
+        haveTex = true;
+        return none;
+      }
       upload(texMain, bytes, w, h);
       if (origFor !== state.tex) {
         const o = new Uint8ClampedArray(state.tex.n * 4), t = state.tex;
         for (let i = 0; i < t.n; i++) { o[i * 4] = t.r[i] * 255; o[i * 4 + 1] = t.g[i] * 255; o[i * 4 + 2] = t.b[i] * 255; o[i * 4 + 3] = t.a[i]; }
         upload(texOrig, o, w, h); origFor = t;
       }
-      for (const l of layerResults()) upload(l.layer.tx, l.bytes, l.w, l.h);
+      const res = layerResults();
+      for (const l of res) upload(l.layer.tx, l.bytes, l.w, l.h);
       haveTex = true;
+      const on = document.getElementById("recolourLayers").checked;
+      return {
+        orig: layerTex.map(l => ({ bytes: l.img.data, w: l.img.width, h: l.img.height })),
+        now: on ? res.map(l => ({ bytes: l.bytes, w: l.w, h: l.h })) : layerTex.map(l => ({ bytes: l.img.data, w: l.img.width, h: l.img.height })),
+      };
     },
     /** The recoloured extra layers, for the pack. Empty if "recolour glowing layers" is off. */
     layerResults() { return layerResults(); },
