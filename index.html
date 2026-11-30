@@ -163,6 +163,7 @@
   <div id="colR" class="col">
     <aside class="side panel" data-p="rules">
       <div class="row"><span class="mover" title="Drag to move this panel">⠿</span><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
+      <div class="row">Palette name <input id="palName" type="text" placeholder="e.g. Eclipse" style="flex:1; min-width:140px" maxlength="60"></div>
       <div class="row">Start from
         <select id="preset"></select>
         <button id="usePreset">Load preset</button>
@@ -572,7 +573,8 @@ function makeZip(files) {
 // =====================================================================================================
 
 const $ = id => document.getElementById(id);
-const state = { src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
+const slug = s => (s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+const state = { name: "", src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
 
 function status(t) { $("status").textContent = t; }
 
@@ -776,11 +778,12 @@ function toggleGroup(g) {
 // ---- the rule list and editor
 function refresh() { drawList(); drawEditor(); drawGroups(); render(); }
 function drawList() {
-  try { localStorage.setItem("fpl-rules", JSON.stringify({ rules: state.rules, cur: state.cur })); } catch { }
+  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, cur: state.cur })); } catch { }
   const ul = $("ruleList"); ul.innerHTML = "";
   state.rules.forEach((r, i) => {
     const li = document.createElement("li");
-    li.textContent = ruleText(r, i);
+    if (r.label) { li.innerHTML = ""; li.append(Object.assign(document.createElement("b"), { textContent: `${i + 1}. ${r.label}` }), Object.assign(document.createElement("span"), { className: "dim", textContent: "  " + ruleText(r, i).replace(/^\d+\.\s*/, "") })); }
+    else li.textContent = ruleText(r, i);
     li.className = (i === state.cur ? "on " : "") + (r.on ? "" : "off");
     li.onclick = () => { state.cur = i; refresh(); };
     ul.appendChild(li);
@@ -792,6 +795,10 @@ function drawEditor() {
   const r = state.rules[state.cur]; if (!r) return;
   const upd = (fn, full) => e => { fn(e); full ? refresh() : (drawList(), drawGroups(), render()); };
 
+  const nm = el(`<div class="row">Rule name <input type="text" placeholder="optional, e.g. eyes" style="flex:1; min-width:120px" maxlength="40"></div>`);
+  nm.querySelector("input").value = r.label || "";
+  nm.querySelector("input").oninput = e => { r.label = e.target.value.trim(); drawList(); };
+  ed.append(nm);
   const who = el(`<fieldset><legend>Rule ${state.cur + 1}: which pixels</legend></fieldset>`);
   const lay = el(`<div class="row">On <select>
     <option value="both">the main texture and glowing layers</option>
@@ -926,9 +933,10 @@ $("addPack").onclick = async () => {
   status(`Added ${baseName()} to the pack${layers.length ? ` with ${layers.length} glowing layer${layers.length > 1 ? "s" : ""}` : ""}.`);
 };
 $("dlPack").onclick = () => {
-  const meta = new TextEncoder().encode(JSON.stringify({ pack: { pack_format: 34, description: "Form Palette Lab test textures" } }, null, 2));
-  download(makeZip([["pack.mcmeta", meta], ...state.pack]), "form_lab_pack.zip");
-  status("Put form_lab_pack.zip in .minecraft/resourcepacks, turn it on, and press F3+T after changes.");
+  const zipName = (slug(state.name) || "form_lab") + "_pack.zip";
+  const meta = new TextEncoder().encode(JSON.stringify({ pack: { pack_format: 34, description: (state.name ? state.name + ": " : "") + "Form Palette Lab test textures" } }, null, 2));
+  download(makeZip([["pack.mcmeta", meta], ...state.pack]), zipName);
+  status(`Put ${zipName} in .minecraft/resourcepacks, turn it on, and press F3+T after changes.`);
 };
 $("batch").onclick = () => $("batchDlg").showModal();
 $("batchCancel").onclick = () => $("batchDlg").close();
@@ -949,13 +957,16 @@ $("batchGo").onclick = async () => {
   }
   packCount(); status(`Added ${done.length} to the pack: ${done.join(", ")}`);
 };
-$("saveRules").onclick = () => download(new Blob([JSON.stringify({ method: "rules", groups: +$("k").value, rules: state.rules }, null, 2)], { type: "application/json" }), "palette.json");
+$("saveRules").onclick = () => download(new Blob([JSON.stringify({ name: state.name || "Untitled", method: "rules", groups: +$("k").value, rules: state.rules }, null, 2)], { type: "application/json" }), (slug(state.name) || "palette") + ".json");
+$("palName").oninput = e => { state.name = e.target.value; drawList(); };
 $("loadRules").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const d = JSON.parse(await f.text());
     if (!Array.isArray(d.rules)) throw new Error("no rules in that file");
     state.rules = d.rules.map(r => ({ ...newRule(), ...r })); state.cur = 0;
+    state.name = d.name && d.name !== "Untitled" ? d.name : f.name.replace(/\.json$/i, "").replace(/[_-]+/g, " ");
+    $("palName").value = state.name;
     if (d.groups) { $("k").value = d.groups; state.tex && state.tex.split(+d.groups); }
     refresh(); status("Loaded " + f.name);
   } catch (err) { status("Couldn't load that: " + err.message); }
@@ -1046,7 +1057,9 @@ applyLayout(false);
 try {
   const saved = JSON.parse(localStorage.getItem("fpl-rules") || "null");
   if (saved && Array.isArray(saved.rules) && saved.rules.length) { state.rules = saved.rules.map(r => ({ ...newRule(), ...r })); state.cur = Math.min(saved.cur || 0, state.rules.length - 1); }
+  if (saved && saved.name) state.name = saved.name;
 } catch { }
+$("palName").value = state.name;
 refresh();
 restoreJars();
 </script>
