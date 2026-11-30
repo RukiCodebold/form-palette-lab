@@ -11,6 +11,9 @@ Presets include Dusk, Main / second / accent, Silver + glow, Hue rotation, Chann
   This page contains no Cobblemon assets; each person opens their own jar.
 - **See it in game:** "Add to pack", then "Download pack", gives you a resource pack. Put it in
   `.minecraft/resourcepacks`, turn it on, and normal (non-shiny) Pokémon of those species show your colours.
+- **3D preview:** with the jar open, the Pokémon's real model is shown with your recolour on it, in any of its
+  poses, with its animation. Drag to turn, scroll or pinch to zoom, and hold a button to compare with the original.
+- **Works on phones** as well as computers.
 - **Save rules** writes a small `.json` file you can load again later (or in the Python version of the lab).
 
-Works in current Chrome, Edge, Firefox, and Safari. It's a single `index.html` with no build step.
+Works in current Chrome, Edge, Firefox, and Safari. It's two files, `index.html` and `view3d.js`, with no build step and no libraries.
