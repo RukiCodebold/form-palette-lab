@@ -43,6 +43,10 @@
   .group.hi { border-color: var(--accent); background: var(--sel); }
   .chip { width: 22px; height: 16px; border-radius: 3px; border: 1px solid #0006; display: inline-block; }
   .stops { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .jars { display: flex; gap: 4px; flex-wrap: wrap; }
+  .jar { font-size: 12px; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 2px 4px 2px 9px; display: inline-flex; align-items: center; gap: 4px; max-width: 230px; }
+  .jar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jar button { padding: 0 6px; border-radius: 10px; font-size: 12px; line-height: 16px; }
   .status { font-size: 12px; color: var(--accent2); min-height: 18px; }
   .drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
   #results { position: absolute; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; max-height: 300px; overflow: auto; min-width: 360px; display: none; }
@@ -79,9 +83,11 @@
 <body>
 <header>
   <h1>Form Palette Lab</h1>
-  <label class="filebtn">Open Cobblemon jar<input id="jar" type="file" accept=".jar,.zip" hidden></label>
+  <label class="filebtn" title="Cobblemon, plus any add-on mods, resource packs, or datapacks (.jar or .zip)">Add jars<input id="jar" type="file" accept=".jar,.zip" multiple hidden></label>
   <label class="filebtn">…or PNGs<input id="pngs" type="file" accept=".png" multiple hidden></label>
-  <span id="srcInfo" class="dim">nothing open: you can also drop a jar or PNGs anywhere</span>
+  <span id="jarList" class="jars"></span>
+  <span id="srcInfo" class="dim">nothing open: add the Cobblemon jar (and any add-ons), or drop them anywhere</span>
+  <label class="dim" title="Keeps a copy of your jars in this browser so they open again next time"><input type="checkbox" id="remember" checked> remember jars</label>
   <span style="position:relative">
     <input id="species" type="text" placeholder="species, e.g. pikachu" style="width:240px" disabled autocomplete="off">
     <div id="results"></div>
@@ -547,24 +553,103 @@ function download(blob, name) {
 }
 
 // ---- opening things
-async function openJar(file) {
-  try {
-    status("Reading " + file.name + "…");
-    const z = await readZip(file);
-    const files = z.names.filter(n => n.endsWith(".png") && n.includes("/textures/pokemon/"));
-    if (!files.length) throw new Error("No Pokémon textures in that file. Is it the Cobblemon jar?");
-    state.src = { read: p => z.read(p) }; state.files = files;
-    View3D.source(z);
-    $("srcInfo").textContent = `${file.name} · ${files.length} textures`;
-    $("species").disabled = false; $("species").focus();
-    status("Type a species to search.");
-  } catch (e) { status(e.message); }
+/*
+ * Several jars at once: Cobblemon plus add-on mods, resource packs, or datapacks. They're layered like in
+ * game: Cobblemon first, then the others in the order they were added, and a later one's file wins if two
+ * have the same path. So an add-on can replace things, and anything it borrows comes from Cobblemon.
+ */
+const jars = [];          // { name, size, zip }
+const isBase = n => /^cobblemon[-_]/i.test(n);
+/** The Cobblemon jar itself: named like it, or holding hundreds of Cobblemon's own Pokémon. */
+const isCore = j => isBase(j.name) || (j.core ??= j.zip.names.filter(n => n.startsWith("assets/cobblemon/bedrock/pokemon/resolvers/")).length > 300);
+
+// remembering jars between visits: copies kept in this browser's own storage (IndexedDB)
+const Store = {
+  db: null,
+  async open() {
+    if (this.db) return this.db;
+    this.db = await new Promise((ok, no) => {
+      const r = indexedDB.open("form-palette-lab", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("jars", { keyPath: "name" });
+      r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+    });
+    return this.db;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, no) => { const t = db.transaction("jars", mode), st = t.objectStore("jars"), r = fn(st); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error); });
+  },
+  put(name, blob) { return this.run("readwrite", st => st.put({ name, blob, saved: Date.now() })); },
+  del(name) { return this.run("readwrite", st => st.delete(name)); },
+  clear() { return this.run("readwrite", st => st.clear()); },
+  all() { return this.run("readonly", st => st.getAll()); },
+};
+const remembering = () => $("remember").checked;
+
+async function addJars(files, save = true) {
+  let added = 0;
+  for (const f of files) {
+    if (jars.some(j => j.name === f.name && j.size === f.size)) continue;
+    try {
+      status("Reading " + f.name + "…");
+      const zip = await readZip(f);
+      const old = jars.findIndex(j => j.name === f.name); if (old >= 0) jars.splice(old, 1);   // a newer copy of the same jar
+      jars.push({ name: f.name, size: f.size, zip, file: f }); added++;
+      if (save && remembering()) {
+        try { await Store.put(f.name, f); navigator.storage?.persist?.(); }
+        catch { status(`Couldn't remember ${f.name}: not enough browser storage. It's open for now.`); }
+      }
+    } catch (e) { status(`${f.name}: ${e.message}`); }
+  }
+  if (added) useJars();
 }
+function removeJar(name) {
+  const i = jars.findIndex(j => j.name === name); if (i < 0) return;
+  jars.splice(i, 1); Store.del(name).catch(() => { });
+  useJars();
+}
+function useJars() {
+  const order = [...jars.filter(isCore), ...jars.filter(j => !isCore(j))];
+  const owner = new Map();
+  for (const j of order) for (const n of j.zip.names) owner.set(n, j.zip);
+  const combined = { names: [...owner.keys()], read: async n => { const z = owner.get(n); return z ? z.read(n) : null; } };
+  state.src = { read: p => combined.read(p) };
+  state.files = combined.names.filter(n => n.endsWith(".png") && n.includes("/textures/pokemon/"));
+  View3D.source(jars.length ? combined : null);
+  const box = $("jarList"); box.innerHTML = "";
+  for (const j of order) {
+    const chip = el(`<span class="jar" title="${j.name}"><span>${j.name.replace(/\.(jar|zip)$/i, "")}</span><button title="Remove">×</button></span>`);
+    chip.querySelector("button").onclick = () => removeJar(j.name);
+    box.append(chip);
+  }
+  if (!jars.length) { $("srcInfo").textContent = "nothing open"; $("species").disabled = true; return; }
+  $("srcInfo").textContent = `${state.files.length} textures`;
+  $("species").disabled = false;
+  if (!jars.some(isCore)) status("Tip: add the Cobblemon jar too, so add-on Pokémon can borrow its models and animations.");
+  else status(state.path ? "" : "Type a species to search.");
+  if (state.path && state.files.includes(state.path)) load(state.path);   // refresh what's showing with the new set
+}
+$("remember").onchange = async () => {
+  try { localStorage.setItem("fpl-remember", remembering() ? "1" : "0"); } catch { }
+  if (!remembering()) { await Store.clear().catch(() => { }); status("Forgot your saved jars. The ones open now stay open until you leave."); }
+  else for (const j of jars) await Store.put(j.name, j.file).catch(() => status(`Couldn't remember ${j.name}: not enough browser storage.`));
+};
+async function restoreJars() {
+  try { if (localStorage.getItem("fpl-remember") === "0") { $("remember").checked = false; return; } } catch { }
+  try {
+    const saved = await Store.all();
+    if (!saved || !saved.length) return;
+    status(`Opening your saved jars (${saved.length})…`);
+    const base = saved.filter(r => isBase(r.name)), rest = saved.filter(r => !isBase(r.name)).sort((a, b) => a.saved - b.saved);
+    await addJars([...base, ...rest].map(r => new File([r.blob], r.name)), false);
+  } catch { }
+}
+
 function openPngs(list) {
   const map = new Map([...list].filter(f => f.name.toLowerCase().endsWith(".png")).map(f => [f.name, f]));
   if (!map.size) return;
   state.src = { read: async p => map.get(p) }; state.files = [...map.keys()];
-  View3D.source(null);
+  View3D.source(null); jars.length = 0; $("jarList").innerHTML = "";
   $("srcInfo").textContent = `${map.size} PNG${map.size > 1 ? "s" : ""}`;
   $("species").disabled = false;
   load(state.files[0]);
@@ -649,6 +734,7 @@ function toggleGroup(g) {
 // ---- the rule list and editor
 function refresh() { drawList(); drawEditor(); drawGroups(); render(); }
 function drawList() {
+  try { localStorage.setItem("fpl-rules", JSON.stringify({ rules: state.rules, cur: state.cur })); } catch { }
   const ul = $("ruleList"); ul.innerHTML = "";
   state.rules.forEach((r, i) => {
     const li = document.createElement("li");
@@ -739,14 +825,15 @@ function drawEditor() {
 }
 
 // ---- wiring
-$("jar").onchange = e => e.target.files[0] && openJar(e.target.files[0]);
+$("jar").onchange = e => { addJars([...e.target.files]); e.target.value = ""; };
 $("pngs").onchange = e => openPngs(e.target.files);
 document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("drop"); });
 document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("drop"); });
 document.addEventListener("drop", e => {
   e.preventDefault(); document.body.classList.remove("drop");
   const fs = [...e.dataTransfer.files]; if (!fs.length) return;
-  if (/\.(jar|zip)$/i.test(fs[0].name)) openJar(fs[0]); else openPngs(fs);
+  const zips = fs.filter(f => /\.(jar|zip)$/i.test(f.name));
+  if (zips.length) addJars(zips); else openPngs(fs);
 });
 $("species").oninput = () => {
   const res = $("results"), hits = find($("species").value);
@@ -827,8 +914,13 @@ $("loadRules").onchange = async e => {
   } catch (err) { status("Couldn't load that: " + err.message); }
   e.target.value = "";
 };
+try {
+  const saved = JSON.parse(localStorage.getItem("fpl-rules") || "null");
+  if (saved && Array.isArray(saved.rules) && saved.rules.length) { state.rules = saved.rules.map(r => ({ ...newRule(), ...r })); state.cur = Math.min(saved.cur || 0, state.rules.length - 1); }
+} catch { }
 refresh();
+restoreJars();
 </script>
-<script src="view3d.js?v=20261130b"></script>
+<script src="view3d.js?v=20261130c"></script>
 </body>
 </html>

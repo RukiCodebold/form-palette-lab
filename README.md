@@ -7,6 +7,10 @@ top to bottom, like layers. Each rule picks some pixels (by colour group, hue, s
 "whatever's left") and does something to them (paint, colourise, gradient map, hue shift, glow, and more).
 Presets include Dusk, Main / second / accent, Silver + glow, Hue rotation, Channel swap, and Negative.
 
+- **Add-ons:** open Cobblemon plus any add-on mods, resource packs, or datapacks together. They're layered like
+  in game, so add-on Pokémon show up in search and can use Cobblemon's models and animations.
+- **Remembers your jars and rules** on that device, so they're ready when you come back. Untick "remember jars"
+  to stop (and clear the saved copies).
 - **Everything stays on your computer.** The jar is read inside your browser and never uploaded.
   This page contains no Cobblemon assets; each person opens their own jar.
 - **See it in game:** "Add to pack", then "Download pack", gives you a resource pack. Put it in
