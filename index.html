@@ -265,12 +265,21 @@ class Texture {
     });
   }
 
-  /** The most vivid small group or two: eyes, gems, markings. */
+  /**
+   * The accent group or two: the most vivid colours that are a real part of the texture. Groups that are tiny
+   * (under 1%: a mouth, a few stray pixels), very dark, or the main body colour don't count.
+   */
   vividGroups() {
-    const score = this.info.map(i => i.sat * i.val / Math.sqrt(Math.max(i.share, 1e-4)));
-    const best = [...score.keys()].sort((a, b) => score[b] - score[a]);
+    const ok = this.info.map((g, i) => i > 0 && g.share >= 0.01 && g.share <= 0.35 && g.val >= 0.35);
+    const score = this.info.map((g, i) => ok[i] ? g.sat * g.val : -1);
+    let best = [...score.keys()].sort((a, b) => score[b] - score[a]);
+    if (score[best[0]] < 0) {                                  // nothing qualifies: the most colourful group that isn't the body
+      const sat = this.info.map((g, i) => i > 0 ? g.sat * g.val : -1);
+      best = [...sat.keys()].sort((a, b) => sat[b] - sat[a]);
+      return new Set([best[0]]);
+    }
     const pick = new Set([best[0]]);
-    if (this.k > 3 && score[best[1]] > score[best[0]] * 0.6) pick.add(best[1]);
+    if (best.length > 1 && score[best[1]] >= score[best[0]] * 0.75) pick.add(best[1]);
     return pick;
   }
 }
