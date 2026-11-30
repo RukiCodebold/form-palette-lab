@@ -311,7 +311,7 @@ class Texture {
   /** Sorts this layer's pixels into another texture's groups (the nearest group colour). */
   follow(main) {
     this.groups = new Int16Array(this.n).fill(-1);
-    this.k = main.k; this.info = main.info; this.followed = main.centres;
+    this.k = main.k; this.info = main.info; this.centres = main.centres;
     for (const i of this.idx) {
       const a = this.H[i] * Math.PI * 2, s = this.S[i], x = [Math.cos(a) * s, Math.sin(a) * s, this.V[i] * 0.45];
       let best = 0, bd = Infinity;
@@ -349,7 +349,7 @@ class Texture {
 }
 
 function newRule(action = "paint") {
-  return { on: true, layer: "both", groups: [], vivid: false, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
+  return { on: true, layer: "both", groups: [], vivid: false, tolerance: 0, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
     action, colour: "#5c8ce6", shading: 100, degrees: 120, amount: 50, order: "brg", stops: [[0, "#202040"], [100, "#f0f0ff"]], strength: 100 };
 }
 const PRESETS = {
@@ -371,6 +371,7 @@ function ruleText(r, i) {
   if (!r.any_hue) who.push(`hue ${r.hue[0]}–${r.hue[1]}`);
   if (r.sat[0] !== 0 || r.sat[1] !== 100) who.push(`sat ${r.sat[0]}–${r.sat[1]}`);
   if (r.bright[0] !== 0 || r.bright[1] !== 100) who.push(`bright ${r.bright[0]}–${r.bright[1]}`);
+  if ((r.groups.length || r.vivid) && r.tolerance > 0) who.push(`±${r.tolerance}%`);
   if (r.untouched) who.push("the rest");
   const where = r.layer === "glow" ? " [glowing layers]" : r.layer === "main" ? " [main only]" : "";
   let what = ACTIONS[r.action].split(" (")[0];
@@ -385,12 +386,20 @@ function selection(tex, r, touched) {
   const out = [];
   const layer = r.layer || "both";
   if ((layer === "glow" && !tex.like) || (layer === "main" && tex.like)) return out;
-  const groups = r.groups.length ? new Set(r.groups.map(g => g - 1)) : null;
-  const vivid = r.vivid ? tex.vividGroups() : null;
+  // the groups this rule picks (groups and vivid accents together mean both must match)
+  let pick = null;
+  if (r.groups.length) pick = new Set(r.groups.map(g => g - 1));
+  if (r.vivid) { const v = tex.vividGroups(); pick = pick ? new Set([...pick].filter(g => v.has(g))) : v; }
+  // tolerance: also take pixels from other groups whose colour is close to a picked group's colour
+  const tol = pick && pick.size && r.tolerance > 0 && tex.centres ? (r.tolerance / 100 * 0.8) ** 2 : 0;
+  const near = tol ? [...pick].map(g => tex.centres[g]).filter(Boolean) : [];
   const [h0, h1] = r.hue;
   for (const i of tex.idx) {
-    if (groups && !groups.has(tex.groups[i])) continue;
-    if (vivid && !vivid.has(tex.groups[i])) continue;
+    if (pick && !pick.has(tex.groups[i])) {
+      if (!near.length) continue;
+      const a = tex.H[i] * Math.PI * 2, s = tex.S[i], x = Math.cos(a) * s, y = Math.sin(a) * s, z = tex.V[i] * 0.45;
+      if (!near.some(c => (x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2 <= tol)) continue;
+    }
     const s = tex.S[i] * 100;
     if (!r.any_hue) {
       const h = tex.H[i] * 360;
@@ -801,6 +810,11 @@ function drawEditor() {
     checks.append(c);
   }
   who.append(checks);
+  if (r.groups.length || r.vivid) {
+    const tl = el(`<div class="slider"><span title="Also take pixels from other groups whose colour is close to the picked groups">Tolerance %</span><input type="range" min="0" max="100" value="${r.tolerance || 0}"><span>${r.tolerance || 0}</span></div>`);
+    tl.querySelector("input").oninput = upd(e => { r.tolerance = +e.target.value; tl.lastChild.textContent = e.target.value; });
+    who.append(tl);
+  }
   const rng = (label, key, top, disabled) => {
     const d = el(`<div class="range"><span>${label}</span><input type="range" min="0" max="${top}" value="${r[key][0]}" ${disabled ? "disabled" : ""}><span>${r[key][0]}</span><input type="range" min="0" max="${top}" value="${r[key][1]}" ${disabled ? "disabled" : ""}><span>${r[key][1]}</span></div>`);
     const ins = d.querySelectorAll("input"), outs = d.querySelectorAll("span");
