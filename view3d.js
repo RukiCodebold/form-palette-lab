@@ -527,6 +527,20 @@ const View3D = (() => {
         return info;
       } catch { return null; }
     },
+    /**
+     * Which form a texture is, as a key like "cobblemon:furfrou/heart-trim" (from the aspects Cobblemon shows it
+     * for, leaving out shiny and gender). The plain look is "…/base". Null if it can't tell.
+     */
+    async formOf(path, species) {
+      if (!zip || !species) return null;
+      try {
+        await index();
+        const entries = (idx.textures.get(keyOf(path)) || []).filter(e => !e.layer).sort((a, b) => a.aspects.length - b.aspects.length);
+        if (!entries.length) return null;
+        const asp = entries[0].aspects.filter(a => !["shiny", "male", "female"].includes(a)).sort();
+        return `${species}/${asp.length ? asp.join("+") : "base"}`;
+      } catch { return null; }
+    },
     /** Which Pokémon a texture belongs to (e.g. "cobblemon:trevenant"), for per-Pokémon exceptions. */
     async speciesOf(path) {
       if (zip) {

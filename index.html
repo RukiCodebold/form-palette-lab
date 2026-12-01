@@ -171,7 +171,7 @@
       <div class="row"><span class="mover" title="Drag to move this panel">⠿</span><b>Rules</b><span class="dim">run top to bottom, like layers</span></div>
       <div class="row">Palette name <input id="palName" type="text" placeholder="e.g. Eclipse" style="flex:1; min-width:140px" maxlength="60"></div>
       <div class="row" title="Changes in 'just this Pokémon' mode are saved as exceptions for that Pokémon only">Editing
-        <select id="scope"><option value="all">all Pokémon</option><option value="one" disabled>just this Pokémon</option></select>
+        <select id="scope"><option value="all">all Pokémon</option><option value="one" disabled>just this Pokémon</option><option value="form" disabled>just this form</option></select>
         <span id="scopeHint" class="dim"></span></div>
       <div class="row">Start from
         <select id="preset"></select>
@@ -634,7 +634,7 @@ function makeZip(files) {
 
 const $ = id => document.getElementById(id);
 const slug = s => (s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-const state = { ctx: { info: null, tables: JSON.parse(JSON.stringify(DEFAULT_TABLES)) }, name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
+const state = { form: null, ctx: { info: null, tables: JSON.parse(JSON.stringify(DEFAULT_TABLES)) }, name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
 
 function status(t) { $("status").textContent = t; }
 
@@ -766,6 +766,7 @@ async function load(path) {
     const img = await decode(await state.src.read(path));
     state.path = path;
     state.species = await View3D.speciesOf(path);
+    state.form = await View3D.formOf(path, state.species);
     state.ctx.info = null; showInfo();
     View3D.speciesInfo(path).then(info => { if (state.path !== path) return; state.ctx.info = info; showInfo(); drawList(); drawEditor(); render(); });
     state.tex = new Texture(img.data, img.width, img.height, +$("k").value);
@@ -835,7 +836,7 @@ function drawGroups() {
 function toggleGroup(g) {
   let now = [];
   editCurrent(r => { r.groups = r.groups.includes(g) ? r.groups.filter(x => x !== g) : [...r.groups, g].sort((a, b) => a - b); now = r.groups; });
-  status(`Rule ${state.cur + 1} affects ${now.length ? "group " + now.join(", ") : "any group"}${oneMode() ? ` on ${spName(state.species)}` : ""}.`);
+  status(`Rule ${state.cur + 1} affects ${now.length ? "group " + now.join(", ") : "any group"}${oneMode() ? ` on ${keyName(scopeKey())}` : ""}.`);
 }
 
 // ---- the Pokémon's info (types, egg groups, generation) and the colour tables
@@ -885,57 +886,75 @@ function saveLocal() {
 const ruleId = () => Math.random().toString(36).slice(2, 9);
 function ensureIds() { for (const r of state.rules) if (!r.id) r.id = ruleId(); }
 const spName = k => !k ? "" : k.replace(/^file:/, "").replace(/^[a-z0-9_.-]+:/, "").replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-const oneMode = () => state.scope === "one" && !!state.species;
+/** A key's display name: "cobblemon:furfrou" → Furfrou, "cobblemon:furfrou/heart-trim" → Furfrou (Heart Trim). */
+const keyName = k => {
+  if (!k) return "";
+  const [sp, form] = k.split("/"), n = spName(sp);
+  if (!form) return n;
+  return `${n} (${form === "base" ? "base form" : form.split("+").map(f => f.replace(/[-_]/g, " ").replace(/\b\w/g, c => c.toUpperCase())).join(", ")})`;
+};
+/** Who edits apply to: null (all Pokémon), the species, or this one form of it. */
+const scopeKey = () => state.scope === "one" ? state.species : state.scope === "form" ? state.form : null;
+const oneMode = () => !!scopeKey();
 const copy = o => JSON.parse(JSON.stringify(o));
-/** The rules as they apply to one Pokémon: its exceptions laid over the shared rules. Same order and length. */
-function rulesFor(sp) {
-  const ex = (sp && state.exceptions[sp]) || {};
+/** The rules as they apply to one Pokémon (and form): species exceptions, then form exceptions, over the shared rules. */
+function rulesFor(sp, form) {
+  const keys = [sp, form].filter(Boolean);
   return state.rules.map(r => {
-    let e = { ...r, ...(ex[r.id] || {}) };
-    if (r.only && r.only.length && !r.only.includes(sp)) e = { ...e, on: false, notHere: true };
+    let e = { ...r };
+    for (const k of keys) Object.assign(e, (state.exceptions[k] || {})[r.id] || {});
+    if (r.only && r.only.length && !r.only.some(k => keys.includes(k))) e = { ...e, on: false, notHere: true };
     return e;
   });
 }
-function effective() { return rulesFor(state.species); }
-/** The rule object the editor changes: the shared rule, or (just-this-Pokémon mode) a copy with its exceptions. */
+function effective() { return rulesFor(state.species, state.form); }
+/** A rule as it stands under the current scope: what an edit here is compared against. */
+function below(i) {
+  const base = state.rules[i], r = copy(base);
+  if (state.scope === "form" && state.species) Object.assign(r, copy((state.exceptions[state.species] || {})[base.id] || {}));
+  return r;
+}
+/** The rule object the editor changes: the shared rule, or a copy with this Pokémon's (or form's) exceptions. */
 function editable(i) {
   const base = state.rules[i]; if (!base) return null;
-  if (!oneMode() || (base.only && base.only.length)) return base;
-  return { ...copy(base), ...copy((state.exceptions[state.species] || {})[base.id] || {}) };
+  const k = scopeKey();
+  if (!k || (base.only && base.only.length)) return base;
+  return { ...below(i), ...copy((state.exceptions[k] || {})[base.id] || {}) };
 }
-/** Saves the differences between an edited copy and its shared rule as this Pokémon's exception. */
+/** Saves what an edited copy changes as an exception for the current scope. */
 function commit(base, r) {
   if (r === base) return;
-  const sp = state.species, diff = {};
-  for (const k of Object.keys(r)) if (k !== "id" && JSON.stringify(r[k]) !== JSON.stringify(base[k])) diff[k] = copy(r[k]);
-  const ex = state.exceptions[sp] || (state.exceptions[sp] = {});
+  const k = scopeKey(), ref = below(state.rules.indexOf(base)), diff = {};
+  for (const key of Object.keys(r)) if (key !== "id" && JSON.stringify(r[key]) !== JSON.stringify(ref[key])) diff[key] = copy(r[key]);
+  const ex = state.exceptions[k] || (state.exceptions[k] = {});
   if (Object.keys(diff).length) ex[base.id] = diff; else delete ex[base.id];
-  if (!Object.keys(ex).length) delete state.exceptions[sp];
+  if (!Object.keys(ex).length) delete state.exceptions[k];
 }
 function editCurrent(fn) { const base = state.rules[state.cur], r = editable(state.cur); if (!r) return; fn(r); commit(base, r); refresh(); }
 function updateScope() {
-  const one = $("scope").options[1];
-  one.disabled = !state.species; one.textContent = state.species ? `just ${spName(state.species)}` : "just this Pokémon";
-  if (!state.species && state.scope === "one") state.scope = "all";
+  const [, one, form] = $("scope").options;
+  one.disabled = !state.species; one.textContent = state.species ? `just ${spName(state.species)} (all forms)` : "just this Pokémon";
+  form.disabled = !state.form; form.textContent = state.form ? `just ${keyName(state.form)}` : "just this form";
+  if ((state.scope === "one" && !state.species) || (state.scope === "form" && !state.form)) state.scope = "all";
   $("scope").value = state.scope;
-  $("scopeHint").textContent = oneMode() ? "changes here only affect this Pokémon" : "";
+  $("scopeHint").textContent = oneMode() ? `changes here only affect ${keyName(scopeKey())}` : "";
 }
 function drawExceptions() {
   const box = $("exList"); box.innerHTML = "";
   const only = new Map();
-  for (const r of state.rules) for (const sp of r.only || []) only.set(sp, (only.get(sp) || 0) + 1);
-  const sps = [...new Set([...Object.keys(state.exceptions), ...only.keys()])].sort();
-  if (!sps.length) return;
+  for (const r of state.rules) for (const k of r.only || []) only.set(k, (only.get(k) || 0) + 1);
+  const keys = [...new Set([...Object.keys(state.exceptions), ...only.keys()])].sort();
+  if (!keys.length) return;
   box.append("Exceptions: ");
-  sps.forEach((sp, n) => {
-    const c = Object.keys(state.exceptions[sp] || {}).length, o = only.get(sp) || 0;
+  keys.forEach((k, n) => {
+    const c = Object.keys(state.exceptions[k] || {}).length, o = only.get(k) || 0;
     const parts = [c && `${c} change${c > 1 ? "s" : ""}`, o && `${o} own rule${o > 1 ? "s" : ""}`].filter(Boolean).join(", ");
-    const span = el(`<span><b>${spName(sp)}</b> (${parts}) <a href="#" title="Remove this Pokémon's changes and its own rules">clear</a>${n < sps.length - 1 ? " · " : ""}</span>`);
+    const span = el(`<span><b>${keyName(k)}</b> (${parts}) <a href="#" title="Remove these changes and own rules">clear</a>${n < keys.length - 1 ? " · " : ""}</span>`);
     span.querySelector("a").onclick = e => {
       e.preventDefault();
-      delete state.exceptions[sp];
-      state.rules = state.rules.filter(r => !(r.only && r.only.includes(sp) && r.only.length === 1));
-      for (const r of state.rules) if (r.only) r.only = r.only.filter(x => x !== sp);
+      delete state.exceptions[k];
+      state.rules = state.rules.filter(r => !(r.only && r.only.includes(k) && r.only.length === 1));
+      for (const r of state.rules) if (r.only) r.only = r.only.filter(x => x !== k);
       state.cur = Math.min(state.cur, Math.max(0, state.rules.length - 1)); refresh();
     };
     box.append(span);
@@ -948,11 +967,12 @@ function refresh() { ensureIds(); updateScope(); drawList(); drawEditor(); drawG
 function drawList() {
   saveLocal();
   const ul = $("ruleList"); ul.innerHTML = "";
-  const exHere = (state.species && state.exceptions[state.species]) || {};
+  const exSp = (state.species && state.exceptions[state.species]) || {}, exForm = (state.form && state.exceptions[state.form]) || {};
   effective().forEach((r, i) => {
     const base = state.rules[i];
     const li = document.createElement("li");
-    const tag = (base.only && base.only.length ? `  [only ${base.only.map(spName).join(", ")}]` : "") + (exHere[base.id] ? `  [changed for ${spName(state.species)}]` : "");
+    const tag = (base.only && base.only.length ? `  [only ${base.only.map(keyName).join(", ")}]` : "")
+      + (exSp[base.id] ? `  [changed for ${spName(state.species)}]` : "") + (exForm[base.id] ? `  [changed for ${keyName(state.form)}]` : "");
     if (r.label) { li.innerHTML = ""; li.append(Object.assign(document.createElement("b"), { textContent: `${i + 1}. ${r.label}` }), Object.assign(document.createElement("span"), { className: "dim", textContent: "  " + ruleText(r, i).replace(/^\d+\.\s*/, "") })); }
     else li.textContent = ruleText(r, i);
     if (tag) li.append(Object.assign(document.createElement("span"), { className: "tag", textContent: tag }));
@@ -1100,19 +1120,19 @@ const pre = $("preset"); Object.keys(PRESETS).forEach(n => pre.append(new Option
 pre.value = "Main / second / accent";
 $("usePreset").onclick = () => { state.rules = PRESETS[pre.value](); state.exceptions = {}; state.cur = 0; refresh(); };
 $("rAdd").onclick = () => {
-  const r = { ...newRule(), id: ruleId() }; if (oneMode()) r.only = [state.species];
+  const r = { ...newRule(), id: ruleId() }; if (oneMode()) r.only = [scopeKey()];
   state.rules.splice(state.cur + 1, 0, r); state.cur = Math.min(state.cur + 1, state.rules.length - 1); refresh();
 };
 $("rCopy").onclick = () => {
   const r = editable(state.cur); if (!r) return;
-  const c = { ...copy(r), id: ruleId() }; if (oneMode()) c.only = [state.species];
+  const c = { ...copy(r), id: ruleId() }; if (oneMode()) c.only = [scopeKey()];
   state.rules.splice(state.cur + 1, 0, c); state.cur++; refresh();
 };
 $("rDel").onclick = () => {
   const base = state.rules[state.cur]; if (!base) return;
   if (oneMode() && !(base.only && base.only.length)) {       // a shared rule: just turn it off for this Pokémon
     editCurrent(r => r.on = false);
-    status(`Turned rule ${state.cur + 1} off for ${spName(state.species)}. Other Pokémon still use it.`); return;
+    status(`Turned rule ${state.cur + 1} off for ${keyName(scopeKey())}. Everything else still uses it.`); return;
   }
   state.rules.splice(state.cur, 1);
   for (const sp in state.exceptions) { delete state.exceptions[sp][base.id]; if (!Object.keys(state.exceptions[sp]).length) delete state.exceptions[sp]; }
@@ -1149,7 +1169,7 @@ $("batchGo").onclick = async () => {
     status(`Recolouring ${s}…`);
     const img = await decode(await state.src.read(hit));
     const t = new Texture(img.data, img.width, img.height, +$("k").value);
-    const rules = rulesFor(await View3D.speciesOf(hit)), ctx = { info: await View3D.speciesInfo(hit), tables: state.ctx.tables };
+    const hsp = await View3D.speciesOf(hit), rules = rulesFor(hsp, await View3D.formOf(hit, hsp)), ctx = { info: await View3D.speciesInfo(hit), tables: state.ctx.tables };
     state.pack.set(packPath(hit), await toPng(applyRules(t, rules, ctx), t.w, t.h)); done.push(s);
     if ($("recolourLayers").checked) for (const lp of await View3D.layerPaths(hit)) {
       const blob = await state.src.read(lp).catch(() => null); if (!blob) continue;
@@ -1270,6 +1290,6 @@ drawTables();
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261130g"></script>
+<script src="view3d.js?v=20261130h"></script>
 </body>
 </html>

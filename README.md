@@ -18,7 +18,7 @@ Presets include Dusk, Main / second / accent, Silver + glow, Hue rotation, Chann
 - **3D preview:** with the jar open, the Pokémon's real model is shown with your recolour on it, in any of its
   poses, with its animation. Drag to turn, scroll or pinch to zoom, and hold a button to compare with the original.
 - **Works on phones** as well as computers.
-- **Per-Pokémon exceptions:** switch "Editing" to "just <Pokémon>" and any change (a tolerance, a colour, a
+- **Per-Pokémon exceptions:** switch "Editing" to "just <Pokémon>" (or "just <one form>", like one Furfrou trim) and any change (a tolerance, a colour, a
   rule turned off, or a rule of its own) applies to that Pokémon only. Saved in the same rules file.
 - **Conditional colours:** any rule colour (and each gradient colour) can come from the Pokémon's primary or
   secondary type, egg group, generation, its own main colour, or the opposite of it, using editable colour
