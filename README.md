@@ -20,6 +20,9 @@ Presets include Dusk, Main / second / accent, Silver + glow, Hue rotation, Chann
 - **Works on phones** as well as computers.
 - **Per-Pokémon exceptions:** switch "Editing" to "just <Pokémon>" and any change (a tolerance, a colour, a
   rule turned off, or a rule of its own) applies to that Pokémon only. Saved in the same rules file.
+- **Conditional colours:** any rule colour (and each gradient colour) can come from the Pokémon's primary or
+  secondary type, egg group, generation, its own main colour, or the opposite of it, using editable colour
+  tables. Types, egg groups, and generation are read from the species data in the jars (regional forms included).
 - **Save rules** writes a small `.json` file you can load again later (or in the Python version of the lab).
 
 Works in current Chrome, Edge, Firefox, and Safari. It's two files, `index.html` and `view3d.js`, with no build step and no libraries.

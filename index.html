@@ -37,6 +37,10 @@
   .rules li { padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #2c2936; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rules li.on { background: var(--sel); }
   .rules li.off { color: var(--dim); text-decoration: line-through; }
+  #tables h4 { margin: 8px 0 4px; font-size: 12px; color: var(--accent); }
+  #tables .tbl { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 4px 8px; }
+  #tables label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  details summary { cursor: pointer; margin: 6px 0; }
   .rules li .tag { color: var(--accent2); font-size: 12px; text-decoration: none; display: inline-block; }
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
   fieldset { min-width: 0; }
@@ -114,6 +118,7 @@
     <div id="results"></div>
   </span>
   <span id="texName" class="dim"></span>
+  <span id="spInfo" class="dim"></span>
   <button id="resetLayout" style="margin-left:auto" title="Put the panels and sizes back the way they started">Reset layout</button>
 </header>
 
@@ -178,6 +183,7 @@
         <button id="rUp">Up</button><button id="rDown">Down</button><button id="rToggle">On / off</button>
       </div>
       <div id="exList" class="help"></div>
+      <details id="tablesBox"><summary>Colour tables <span class="dim">(for colours by type, egg group, or generation)</span></summary><div id="tables"></div></details>
       <div id="editor"></div>
       <p class="help">The 3D model, poses, and animations come from Cobblemon's own files. Looking around, blinking, and other extras aren't played.</p>
       <p class="help">Rules choose pixels by how they <i>originally</i> looked, so “group 2” always means the same part even after a rule above has recoloured it.
@@ -354,6 +360,49 @@ class Texture {
   }
 }
 
+// ---- conditional colours: a colour can come from the Pokémon's type, egg group, generation, or own colours
+const SOURCES = {
+  fixed: "Fixed",
+  type1: "By primary type",
+  type2: "By secondary type",
+  egg: "By egg group",
+  gen: "By generation",
+  own: "Its own main colour",
+  opposite: "Opposite of its main colour",
+};
+const DEFAULT_TABLES = {
+  type: { normal: "#a8a77a", fire: "#ee8130", water: "#6390f0", electric: "#f7d02c", grass: "#7ac74c", ice: "#96d9d6",
+    fighting: "#c22e28", poison: "#a33ea1", ground: "#e2bf65", flying: "#a98ff3", psychic: "#f95587", bug: "#a6b91a",
+    rock: "#b6a136", ghost: "#735797", dragon: "#6f35fc", dark: "#705746", steel: "#b7b7ce", fairy: "#d685ad" },
+  egg: { monster: "#97724c", water1: "#6bd1f9", bug: "#aac22a", flying: "#90aff1", field: "#e5ba65", fairy: "#ff9eb9",
+    grass: "#82d25a", human_like: "#47b7ae", water3: "#2271b4", mineral: "#979067", amorphous: "#9f82cc", water2: "#4b94ed",
+    ditto: "#a664bf", dragon: "#5e57bf", undiscovered: "#a0a0a0" },
+  gen: { 1: "#e8423a", 2: "#f2c14e", 3: "#3ab07a", 4: "#4a7fd9", 5: "#7a7f8c", 6: "#3d6fe0", 7: "#f08a3c", 8: "#c23b6e", 9: "#8a4fd1" },
+};
+/** The texture's main colour: its biggest reasonably colourful group, made vivid enough to glow with. */
+function mainColour(tex) {
+  const t = tex.like || tex;
+  const g = t.info.filter(i => i.share >= 0.05 && i.sat >= 0.15).sort((a, b) => b.share - a.share)[0] || t.info[0];
+  if (!g) return [0.7, 0.7, 0.75];
+  const [h, sat, v] = rgbToHsv(...g.colour);
+  return sat < 0.08 ? g.colour : hsvToRgb(h, Math.max(sat, 0.45), Math.max(v, 0.75));
+}
+/** A colour setting's actual colour for this Pokémon. Falls back to the fixed colour if the info isn't known. */
+function pickColour(hex, from, tex, ctx) {
+  const info = ctx && ctx.info, T = (ctx && ctx.tables) || DEFAULT_TABLES;
+  const look = (table, key) => key !== undefined && key !== null && T[table] && T[table][String(key).toLowerCase()];
+  let out;
+  switch (from) {
+    case "type1": out = info && look("type", info.types[0]); break;
+    case "type2": out = info && look("type", info.types[1] || info.types[0]); break;
+    case "egg": out = info && look("egg", info.egg[0]); break;
+    case "gen": out = info && look("gen", info.gen); break;
+    case "own": return mainColour(tex);
+    case "opposite": { const [h, sat, v] = rgbToHsv(...mainColour(tex)); return hsvToRgb(h + 0.5, Math.max(sat, 0.45), Math.max(v, 0.75)); }
+  }
+  return hexRgb(out || hex);
+}
+
 function newRule(action = "paint") {
   return { id: Math.random().toString(36).slice(2, 9), on: true, layer: "both", groups: [], vivid: false, tolerance: 0, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
     action, colour: "#5c8ce6", shading: 100, detail: 100, degrees: 120, amount: 50, order: "brg", stops: [[0, "#202040"], [100, "#f0f0ff"]], strength: 100 };
@@ -381,7 +430,7 @@ function ruleText(r, i) {
   if (r.untouched) who.push("the rest");
   const where = r.layer === "glow" ? " [glowing layers]" : r.layer === "main" ? " [main only]" : "";
   let what = ACTIONS[r.action].split(" (")[0];
-  if (["paint", "colourise", "glow"].includes(r.action)) what += " " + r.colour;
+  if (["paint", "colourise", "glow"].includes(r.action)) what += " " + (r.colourFrom && r.colourFrom !== "fixed" ? SOURCES[r.colourFrom].toLowerCase().replace(/^by /, "by ") : r.colour);
   if (r.action === "hue") what += ` ${r.degrees}°`;
   if (["saturation", "lightness"].includes(r.action)) what += ` ${r.amount > 0 ? "+" : ""}${r.amount}`;
   return `${i + 1}. ${who.join(" & ") || "everything"}${where} → ${what}${r.strength !== 100 ? `  ${r.strength}%` : ""}`;
@@ -422,11 +471,12 @@ function selection(tex, r, touched) {
 }
 
 /** Works out the new colour of each selected pixel. cur: [r,g,b] Float32Arrays. Returns a function i -> [r,g,b]. */
-function action(tex, r, cur, sel) {
+function action(tex, r, cur, sel, ctx) {
   const [R, G, B] = cur;
+  const colour = () => pickColour(r.colour, r.colourFrom, tex, ctx);
   switch (r.action) {
     case "paint": {
-      const med = Math.max(median(sel.map(i => tex.V[i])), 1e-3), col = hexRgb(r.colour), k = r.shading / 100;
+      const med = Math.max(median(sel.map(i => tex.V[i])), 1e-3), col = colour(), k = r.shading / 100;
       return i => {
         if (tex.V[i] > 0.97 && tex.S[i] < 0.06) return [R[i], G[i], B[i]];       // keep white shines white
         const sc = Math.min(1.6, Math.max(0.3, 1 + (tex.V[i] / med - 1) * k));
@@ -434,14 +484,14 @@ function action(tex, r, cur, sel) {
       };
     }
     case "colourise": {
-      const [ch, cs] = rgbToHsv(...hexRgb(r.colour));
+      const [ch, cs] = rgbToHsv(...colour());
       return i => hsvToRgb(ch, cs, rgbToHsv(R[i], G[i], B[i])[2]);
     }
     case "gradient": {
       const lum = i => 0.299 * R[i] + 0.587 * G[i] + 0.114 * B[i];
       const vals = Float32Array.from(sel, lum).sort(); const n = vals.length;
       const lo = vals[Math.floor(n / 50)], hi = vals[n - 1 - Math.floor(n / 50)], span = Math.max(hi - lo, 1 / 255);
-      const stops = [...r.stops].sort((a, b) => a[0] - b[0]).map(([p, c]) => [p / 100, hexRgb(c)]);
+      const stops = [...r.stops].sort((a, b) => a[0] - b[0]).map(([p, c, from]) => [p / 100, pickColour(c, from, tex, ctx)]);
       return i => {
         const t = clamp01((lum(i) - lo) / span);
         if (t <= stops[0][0]) return stops[0][1];
@@ -464,7 +514,7 @@ function action(tex, r, cur, sel) {
     case "glow": {
       // follows the original's light and dark (by perceived brightness, so orange vs yellow still differ):
       // darker parts become a deeper shade of the glow colour, brighter parts go toward white
-      const med = Math.max(median(sel.map(i => tex.lum[i])), 1e-3), col = hexRgb(r.colour), k = (r.detail ?? 100) / 100;
+      const med = Math.max(median(sel.map(i => tex.lum[i])), 1e-3), col = colour(), k = (r.detail ?? 100) / 100;
       return i => {
         const d = Math.max(-0.75, Math.min(0.85, (tex.lum[i] / med - 1) * k * 1.6));
         return col.map(c => clamp01((d < 0 ? c * (1 + d) : c + (1 - c) * d) + 0.05));
@@ -480,14 +530,14 @@ function action(tex, r, cur, sel) {
 }
 
 /** Runs the rules top to bottom. Returns RGBA bytes. */
-function applyRules(tex, rules) {
+function applyRules(tex, rules, ctx = state.ctx) {
   const cur = [Float32Array.from(tex.r), Float32Array.from(tex.g), Float32Array.from(tex.b)];
   const touched = new Uint8Array(tex.n);
   for (const r of rules) {
     if (!r.on) continue;
     const sel = selection(tex, r, touched);
     if (sel.length && r.action !== "keep") {
-      const f = action(tex, r, cur, sel), s = r.strength / 100;
+      const f = action(tex, r, cur, sel, ctx), s = r.strength / 100;
       const out = sel.map(f);                                   // work out everything first, then write
       sel.forEach((i, j) => { for (let d = 0; d < 3; d++) cur[d][i] = cur[d][i] * (1 - s) + clamp01(out[j][d]) * s; });
     }
@@ -584,7 +634,7 @@ function makeZip(files) {
 
 const $ = id => document.getElementById(id);
 const slug = s => (s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-const state = { name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
+const state = { ctx: { info: null, tables: JSON.parse(JSON.stringify(DEFAULT_TABLES)) }, name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
 
 function status(t) { $("status").textContent = t; }
 
@@ -716,6 +766,8 @@ async function load(path) {
     const img = await decode(await state.src.read(path));
     state.path = path;
     state.species = await View3D.speciesOf(path);
+    state.ctx.info = null; showInfo();
+    View3D.speciesInfo(path).then(info => { if (state.path !== path) return; state.ctx.info = info; showInfo(); drawList(); drawEditor(); render(); });
     state.tex = new Texture(img.data, img.width, img.height, +$("k").value);
     state.hiGroup = null;
     $("texName").textContent = path.split("/").pop();
@@ -786,6 +838,49 @@ function toggleGroup(g) {
   status(`Rule ${state.cur + 1} affects ${now.length ? "group " + now.join(", ") : "any group"}${oneMode() ? ` on ${spName(state.species)}` : ""}.`);
 }
 
+// ---- the Pokémon's info (types, egg groups, generation) and the colour tables
+function sourceWhy(from) {
+  const i = state.ctx.info, nice = x => String(x).replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  if (from === "own") return "its main colour";
+  if (from === "opposite") return "opposite of its main colour";
+  if (!i) return "(no info for this Pokémon: using the fixed colour)";
+  if (from === "type1") return nice(i.types[0] || "?");
+  if (from === "type2") return i.types[1] ? nice(i.types[1]) : nice(i.types[0] || "?") + " (no second type)";
+  if (from === "egg") return nice(i.egg[0] || "?");
+  if (from === "gen") return "Gen " + (i.gen || "?");
+  return "";
+}
+function showInfo() {
+  const i = state.ctx.info, nice = x => String(x).replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  $("spInfo").textContent = i ? `${i.types.map(nice).join("/")} · ${i.egg.map(nice).join(", ") || "no egg group"} · Gen ${i.gen || "?"}` : "";
+}
+function drawTables() {
+  const box = $("tables"); box.innerHTML = "";
+  const T = state.ctx.tables, nice = x => String(x).replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+  for (const [kind, title] of [["type", "Types"], ["egg", "Egg groups"], ["gen", "Generations"]]) {
+    box.append(el(`<h4>${title}</h4>`));
+    const grid = el(`<div class="tbl"></div>`);
+    for (const key of Object.keys(DEFAULT_TABLES[kind])) {
+      const lab = el(`<label><input type="color" value="${T[kind][key] || DEFAULT_TABLES[kind][key]}"> ${kind === "gen" ? "Gen " + key : nice(key)}</label>`);
+      lab.querySelector("input").oninput = e => { T[kind][key] = e.target.value; saveLocal(); render(); };
+      lab.querySelector("input").onchange = () => drawEditor();
+      grid.append(lab);
+    }
+    box.append(grid);
+  }
+  const reset = el(`<button style="margin-top:8px">Reset tables</button>`);
+  reset.onclick = () => { state.ctx.tables = JSON.parse(JSON.stringify(DEFAULT_TABLES)); saveLocal(); drawTables(); refresh(); };
+  box.append(reset);
+}
+function mergeTables(t) {
+  const out = JSON.parse(JSON.stringify(DEFAULT_TABLES));
+  for (const k in out) if (t && t[k]) Object.assign(out[k], t[k]);
+  return out;
+}
+function saveLocal() {
+  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, exceptions: state.exceptions, tables: state.ctx.tables, cur: state.cur })); } catch { }
+}
+
 // ---- exceptions: per-Pokémon changes to rules (stored as just the settings that differ)
 const ruleId = () => Math.random().toString(36).slice(2, 9);
 function ensureIds() { for (const r of state.rules) if (!r.id) r.id = ruleId(); }
@@ -851,7 +946,7 @@ $("scope").onchange = e => { state.scope = e.target.value; refresh(); };
 // ---- the rule list and editor
 function refresh() { ensureIds(); updateScope(); drawList(); drawEditor(); drawGroups(); drawExceptions(); render(); }
 function drawList() {
-  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, exceptions: state.exceptions, cur: state.cur })); } catch { }
+  saveLocal();
   const ul = $("ruleList"); ul.innerHTML = "";
   const exHere = (state.species && state.exceptions[state.species]) || {};
   effective().forEach((r, i) => {
@@ -918,8 +1013,17 @@ function drawEditor() {
     return d;
   };
   if (["paint", "colourise", "glow"].includes(r.action)) {
-    const c = el(`<div class="row">Colour <input type="color" value="${r.colour}"></div>`);
-    c.querySelector("input").oninput = upd(e => r.colour = e.target.value);
+    const c = el(`<div class="row">Colour <select>${Object.entries(SOURCES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <input type="color" value="${r.colour}" title="The colour to use (or the fallback if the Pokémon's info isn't known)"> <span class="dim"></span></div>`);
+    const [src] = c.querySelectorAll("select"), col = c.querySelector("input"), note = c.querySelector("span");
+    src.value = r.colourFrom || "fixed";
+    src.onchange = upd(e => r.colourFrom = e.target.value, true);
+    col.oninput = upd(e => r.colour = e.target.value);
+    if (r.colourFrom && r.colourFrom !== "fixed" && state.tex) {
+      const now = rgbHex(pickColour(r.colour, r.colourFrom, state.tex, state.ctx));
+      note.innerHTML = `→ <span class="chip" style="background:${now};vertical-align:middle"></span> ${sourceWhy(r.colourFrom)}`;
+      col.title = "Used only if this Pokémon's info isn't known";
+    }
     what.append(c);
   }
   if (r.action === "paint") what.append(slider("Shading %", "shading", 0, 200));
@@ -936,8 +1040,11 @@ function drawEditor() {
     const box = el(`<div><div class="row dim">Dark → light. Each colour sits at a brightness %.</div><div class="stops"></div></div>`);
     const st = box.querySelector(".stops");
     r.stops.forEach((s, k) => {
-      const d = el(`<span><input type="color" value="${s[1]}"> <input type="number" min="0" max="100" value="${s[0]}" style="width:52px"></span>`);
-      const [col, pos] = d.querySelectorAll("input");
+      const d = el(`<span><select title="Where this colour comes from" style="max-width:118px">${Object.entries(SOURCES).map(([k2, v]) => `<option value="${k2}">${v}</option>`).join("")}</select><input type="color" value="${s[1]}"> <input type="number" min="0" max="100" value="${s[0]}" style="width:52px"></span>`);
+      const [col, pos] = d.querySelectorAll("input"), src = d.querySelector("select");
+      src.value = s[2] || "fixed";
+      src.onchange = upd(e => { if (e.target.value === "fixed") s.length = 2; else s[2] = e.target.value; }, true);
+      if (s[2] && s[2] !== "fixed" && state.tex) col.style.outline = "2px solid " + rgbHex(pickColour(s[1], s[2], state.tex, state.ctx));
       col.oninput = upd(e => s[1] = e.target.value);
       pos.onchange = upd(e => s[0] = Math.max(0, Math.min(100, +e.target.value)), true);
       st.append(d);
@@ -1042,17 +1149,17 @@ $("batchGo").onclick = async () => {
     status(`Recolouring ${s}…`);
     const img = await decode(await state.src.read(hit));
     const t = new Texture(img.data, img.width, img.height, +$("k").value);
-    const rules = rulesFor(await View3D.speciesOf(hit));
-    state.pack.set(packPath(hit), await toPng(applyRules(t, rules), t.w, t.h)); done.push(s);
+    const rules = rulesFor(await View3D.speciesOf(hit)), ctx = { info: await View3D.speciesInfo(hit), tables: state.ctx.tables };
+    state.pack.set(packPath(hit), await toPng(applyRules(t, rules, ctx), t.w, t.h)); done.push(s);
     if ($("recolourLayers").checked) for (const lp of await View3D.layerPaths(hit)) {
       const blob = await state.src.read(lp).catch(() => null); if (!blob) continue;
       const li = await decode(blob), lt = new Texture(li.data, li.width, li.height, t.k, t);
-      state.pack.set(packPath(lp), await toPng(applyRules(lt, rules), lt.w, lt.h));
+      state.pack.set(packPath(lp), await toPng(applyRules(lt, rules, ctx), lt.w, lt.h));
     }
   }
   packCount(); status(`Added ${done.length} to the pack: ${done.join(", ")}`);
 };
-$("saveRules").onclick = () => download(new Blob([JSON.stringify({ name: state.name || "Untitled", method: "rules", groups: +$("k").value, rules: state.rules, exceptions: state.exceptions }, null, 2)], { type: "application/json" }), (slug(state.name) || "palette") + ".json");
+$("saveRules").onclick = () => download(new Blob([JSON.stringify({ name: state.name || "Untitled", method: "rules", groups: +$("k").value, rules: state.rules, exceptions: state.exceptions, tables: state.ctx.tables }, null, 2)], { type: "application/json" }), (slug(state.name) || "palette") + ".json");
 $("palName").oninput = e => { state.name = e.target.value; drawList(); };
 $("loadRules").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -1061,6 +1168,7 @@ $("loadRules").onchange = async e => {
     if (!Array.isArray(d.rules)) throw new Error("no rules in that file");
     state.rules = d.rules.map(r => ({ ...newRule(), ...r })); state.cur = 0;
     state.exceptions = d.exceptions && typeof d.exceptions === "object" ? d.exceptions : {};
+    if (d.tables) { state.ctx.tables = mergeTables(d.tables); drawTables(); }
     state.name = d.name && d.name !== "Untitled" ? d.name : f.name.replace(/\.json$/i, "").replace(/[_-]+/g, " ");
     $("palName").value = state.name;
     if (d.groups) { $("k").value = d.groups; state.tex && state.tex.split(+d.groups); }
@@ -1155,11 +1263,13 @@ try {
   if (saved && Array.isArray(saved.rules) && saved.rules.length) { state.rules = saved.rules.map(r => ({ ...newRule(), ...r })); state.cur = Math.min(saved.cur || 0, state.rules.length - 1); }
   if (saved && saved.name) state.name = saved.name;
   if (saved && saved.exceptions) state.exceptions = saved.exceptions;
+  if (saved && saved.tables) state.ctx.tables = mergeTables(saved.tables);
 } catch { }
 $("palName").value = state.name;
+drawTables();
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261130f"></script>
+<script src="view3d.js?v=20261130g"></script>
 </body>
 </html>

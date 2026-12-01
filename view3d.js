@@ -152,6 +152,34 @@ const View3D = (() => {
     x.drawImage(bmp, 0, 0); return x.getImageData(0, 0, bmp.width, bmp.height);
   }
 
+  // ---------------------------------------------------------------- species data (types, egg groups, generation)
+  let speciesData = null;
+  const GEN_ENDS = [151, 251, 386, 493, 649, 721, 809, 905, 1025];
+  async function speciesIndex() {
+    if (speciesData) return speciesData;
+    const data = new Map();
+    const files = zip.names.filter(n => /^data\/[^/]+\/species\/.+\.json$/.test(n));
+    await Promise.all(files.map(async p => {
+      try {
+        const d = await json(p), ns = p.split("/")[1], name = p.split("/").pop().replace(/\.json$/, "");
+        const gm = /generation(\d+)/.exec(p), dex = d.nationalPokedexNumber;
+        const gen = gm ? +gm[1] : (dex ? GEN_ENDS.findIndex(e => dex <= e) + 1 || null : null);
+        data.set(`${ns}:${name}`, { types: [d.primaryType, d.secondaryType].filter(Boolean), egg: d.eggGroups || [], gen, forms: d.forms || [] });
+      } catch { }
+    }));
+    // add-ons can change a species with species_additions
+    for (const p of zip.names.filter(n => /^data\/[^/]+\/species_additions\/.+\.json$/.test(n))) {
+      try {
+        const d = await json(p), e = d.target && data.get(d.target); if (!e) continue;
+        if (d.primaryType) e.types = [d.primaryType, d.secondaryType].filter(Boolean);
+        if (d.eggGroups) e.egg = d.eggGroups;
+        if (Array.isArray(d.forms)) for (const f of d.forms) { const old = e.forms.find(x => x.name === f.name); if (old) Object.assign(old, f); else e.forms.push(f); }
+      } catch { }
+    }
+    speciesData = data;
+    return data;
+  }
+
   // ---------------------------------------------------------------- geometry
   const FACES = {
     north: { n: [0, 0, -1], c: (a, b) => [[b[0], b[1], a[2]], [a[0], b[1], a[2]], [a[0], a[1], a[2]], [b[0], a[1], a[2]]] },
@@ -416,7 +444,7 @@ const View3D = (() => {
 
   // ---------------------------------------------------------------- the outside
   return {
-    source(z) { zip = z; idx = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar"); },
+    source(z) { zip = z; idx = null; speciesData = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar"); },
     /** Called when a texture is chosen. Finds its model and poses. */
     async show(path) {
       const my = ++token; model = null; layerTex = []; direct = null; haveTex = false; empty(true);
@@ -481,6 +509,23 @@ const View3D = (() => {
         orig: layerTex.map(l => ({ bytes: l.img.data, w: l.img.width, h: l.img.height })),
         now: on ? res.map(l => ({ bytes: l.bytes, w: l.w, h: l.h })) : layerTex.map(l => ({ bytes: l.img.data, w: l.img.width, h: l.img.height })),
       };
+    },
+    /** A texture's Pokémon info: types, egg groups, generation (its form's, if the texture is a regional form). */
+    async speciesInfo(path) {
+      if (!zip) return null;
+      try {
+        const sp = await View3D.speciesOf(path), data = await speciesIndex(), base = data.get(sp);
+        if (!base) return null;
+        const info = { species: sp, types: [...base.types], egg: [...base.egg], gen: base.gen };
+        const entries = (idx.textures.get(keyOf(path)) || []).filter(e => !e.layer);
+        const aspects = new Set(entries.flatMap(e => e.aspects));
+        const form = base.forms.find(f => (f.aspects || []).some(a => aspects.has(a)));
+        if (form) {
+          if (form.primaryType) info.types = [form.primaryType, form.secondaryType].filter(Boolean);
+          if (form.eggGroups && form.eggGroups.length) info.egg = [...form.eggGroups];
+        }
+        return info;
+      } catch { return null; }
     },
     /** Which Pokémon a texture belongs to (e.g. "cobblemon:trevenant"), for per-Pokémon exceptions. */
     async speciesOf(path) {
