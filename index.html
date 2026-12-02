@@ -45,7 +45,7 @@
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
   fieldset { min-width: 0; }
   input[type=range] { min-width: 0; width: 100%; }
-  .view3d.empty canvas, .view3d.empty .help, .view3d.empty #play, .view3d.empty #holdOrig, .view3d.empty #resetCam, .view3d.empty #pose, .view3d.empty #layerOpt { display: none; }
+  .view3d.empty canvas, .view3d.empty .help, .view3d.empty #play, .view3d.empty #holdOrig, .view3d.empty #resetCam, .view3d.empty #pose, .view3d.empty #layerOpt, .view3d.empty #pinBtn { display: none; }
   legend { color: var(--accent); padding: 0 4px; }
   .range { display: grid; grid-template-columns: 120px 1fr 34px 1fr 34px; align-items: center; gap: 6px; margin: 3px 0; }
   .slider { display: grid; grid-template-columns: 120px 1fr 44px; align-items: center; gap: 6px; margin: 3px 0; }
@@ -81,6 +81,16 @@
   main.noLeft:not(.dragging) #split, main.noLeft:not(.dragging) #colL { display: none; }
   .view3d canvas { width: 100%; height: var(--h3d, 440px); display: block; background: radial-gradient(ellipse at 50% 70%, #3a3647, #1c1a23); border-radius: 6px; touch-action: none; cursor: grab; }
   .view3d canvas:active { cursor: grabbing; }
+  .pins { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+  .pins:empty { display: none; }
+  .pin { background: radial-gradient(ellipse at 50% 70%, #34303f, #1c1a23); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; overflow: hidden; }
+  .pin:hover { border-color: var(--accent); }
+  .view3d .pin canvas { height: auto !important; aspect-ratio: 1; background: none; cursor: pointer; }
+  .pinbar { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 2px 4px 2px 8px; font-size: 12px; background: #0003; }
+  .pinbar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pinbar button { padding: 0 6px; font-size: 12px; }
+  #exList a.go { color: var(--accent); text-decoration: none; font-weight: 600; }
+  #exList a.go:hover { text-decoration: underline; }
   .hold { user-select: none; -webkit-user-select: none; touch-action: none; }
   @media (max-width: 1250px) { main { grid-template-columns: 1fr; } .splitter { display: none; } }
   /* phones */
@@ -139,11 +149,13 @@
         <button id="play">Pause</button>
         <button id="holdOrig" class="hold" title="Hold to see the original colours">Hold for original</button>
         <button id="resetCam">Reset view</button>
+        <button id="pinBtn" disabled title="Pin this Pokémon under the main view">Pin</button>
         <label id="layerOpt" title="Glowing parts like eyes are a separate texture in Cobblemon"><input type="checkbox" id="recolourLayers" checked> recolour glowing layers <span id="layerCount" class="dim"></span></label>
         <span id="modelInfo" class="dim"></span>
       </div>
       <canvas id="c3d"></canvas>
       <div class="grip" data-var="--h3d" data-min="240" data-max="2000" title="Drag to make the 3D view taller or shorter (double-click to reset)"></div>
+      <div id="pins" class="pins"></div>
       <div class="help">Drag to turn · scroll or pinch to zoom · double-click to reset</div>
     </div>
     <div class="panel view" data-p="groups">
@@ -634,7 +646,7 @@ function makeZip(files) {
 
 const $ = id => document.getElementById(id);
 const slug = s => (s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-const state = { form: null, ctx: { info: null, tables: JSON.parse(JSON.stringify(DEFAULT_TABLES)) }, name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
+const state = { keyPaths: {}, form: null, ctx: { info: null, tables: JSON.parse(JSON.stringify(DEFAULT_TABLES)) }, name: "", species: null, scope: "all", exceptions: {}, src: null, files: [], path: null, tex: null, rules: PRESETS["Main / second / accent"](), cur: 0, hiGroup: null, pack: new Map(), result: null };
 
 function status(t) { $("status").textContent = t; }
 
@@ -767,6 +779,8 @@ async function load(path) {
     state.path = path;
     state.species = await View3D.speciesOf(path);
     state.form = await View3D.formOf(path, state.species);
+    if (state.species && !state.keyPaths[state.species]) state.keyPaths[state.species] = path;
+    if (state.form) state.keyPaths[state.form] = path;
     state.ctx.info = null; showInfo();
     View3D.speciesInfo(path).then(info => { if (state.path !== path) return; state.ctx.info = info; showInfo(); drawList(); drawEditor(); render(); });
     state.tex = new Texture(img.data, img.width, img.height, +$("k").value);
@@ -813,6 +827,7 @@ function render() {
     const rules = effective();
     if (state.hiGroup === null && $("showSel").checked && rules.length) ov = selectedBy(t, rules, state.cur);
     state.result = applyRules(t, rules);
+    View3D.refreshPins();
     const lay = View3D.texture(state.result, t.w, t.h), withLayers = $("showLayers").checked && !$("showGroups").checked;
     paint($("cOrig"), orig, ov, withLayers ? lay.orig : null);
     paint($("cNew"), $("showGroups").checked ? groupBytes(t) : state.result, null, withLayers ? lay.now : null);
@@ -879,7 +894,7 @@ function mergeTables(t) {
   return out;
 }
 function saveLocal() {
-  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, exceptions: state.exceptions, tables: state.ctx.tables, cur: state.cur })); } catch { }
+  try { localStorage.setItem("fpl-rules", JSON.stringify({ name: state.name, rules: state.rules, exceptions: state.exceptions, tables: state.ctx.tables, keyPaths: state.keyPaths, cur: state.cur })); } catch { }
 }
 
 // ---- exceptions: per-Pokémon changes to rules (stored as just the settings that differ)
@@ -939,6 +954,15 @@ function updateScope() {
   $("scope").value = state.scope;
   $("scopeHint").textContent = oneMode() ? `changes here only affect ${keyName(scopeKey())}` : "";
 }
+/** Opens the texture an exception key belongs to: the one it was made on, or the plain texture by name. */
+function openKey(k) {
+  let p = state.keyPaths[k];
+  if (!p || !state.files.includes(p)) {
+    const name = k.split("/")[0].replace(/^.*:/, "") + ".png";
+    p = state.files.find(f => f.split("/").pop().toLowerCase() === name);
+  }
+  if (p) load(p); else status(`Couldn't find ${keyName(k)} in the open jars.`);
+}
 function drawExceptions() {
   const box = $("exList"); box.innerHTML = "";
   const only = new Map();
@@ -949,8 +973,9 @@ function drawExceptions() {
   keys.forEach((k, n) => {
     const c = Object.keys(state.exceptions[k] || {}).length, o = only.get(k) || 0;
     const parts = [c && `${c} change${c > 1 ? "s" : ""}`, o && `${o} own rule${o > 1 ? "s" : ""}`].filter(Boolean).join(", ");
-    const span = el(`<span><b>${keyName(k)}</b> (${parts}) <a href="#" title="Remove these changes and own rules">clear</a>${n < keys.length - 1 ? " · " : ""}</span>`);
-    span.querySelector("a").onclick = e => {
+    const span = el(`<span><a href="#" class="go" title="Open ${keyName(k)}">${keyName(k)}</a> (${parts}) <a href="#" class="clr" title="Remove these changes and own rules">clear</a>${n < keys.length - 1 ? " · " : ""}</span>`);
+    span.querySelector("a.go").onclick = e => { e.preventDefault(); openKey(k); };
+    span.querySelector("a.clr").onclick = e => {
       e.preventDefault();
       delete state.exceptions[k];
       state.rules = state.rules.filter(r => !(r.only && r.only.includes(k) && r.only.length === 1));
@@ -1284,12 +1309,13 @@ try {
   if (saved && saved.name) state.name = saved.name;
   if (saved && saved.exceptions) state.exceptions = saved.exceptions;
   if (saved && saved.tables) state.ctx.tables = mergeTables(saved.tables);
+  if (saved && saved.keyPaths) state.keyPaths = saved.keyPaths;
 } catch { }
 $("palName").value = state.name;
 drawTables();
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261130h"></script>
+<script src="view3d.js?v=20261201a"></script>
 </body>
 </html>

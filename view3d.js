@@ -307,6 +307,7 @@ const View3D = (() => {
 
   function draw() {
     requestAnimationFrame(draw);
+    drawPins();
     if (!gl || !model || !haveTex) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -336,6 +337,11 @@ const View3D = (() => {
   /** Points the camera at the model as it looks at the start of its pose (hidden parts don't count). */
   function frame() {
     if (!model) return;
+    cam.home = homeFor(model, anims);
+    resetCam();
+  }
+  /** Where a camera should look to frame a model at the start of its pose (hidden parts don't count). */
+  function homeFor(model, anims) {
     const m = mesh(model, pose(model, anims, 0)); let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
     for (let i = 0; i < m.count; i += 6) {
       const a = [m.P[i * 3], m.P[i * 3 + 1], m.P[i * 3 + 2]], c = [m.P[i * 3 + 6], m.P[i * 3 + 7], m.P[i * 3 + 8]];
@@ -344,15 +350,15 @@ const View3D = (() => {
     }
     if (lo[0] > hi[0]) { lo = [-8, 0, -8]; hi = [8, 16, 8]; }
     const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-    cam.home = { target: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], dist: size * 2.1 + 4 };
-    resetCam();
+    return { target: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], dist: size * 2.1 + 4 };
   }
   function resetCam() { if (!cam.home) return; cam.target = [...cam.home.target]; cam.dist = cam.home.dist; cam.yaw = -0.55; cam.pitch = 0.22; }
 
   // ---------------------------------------------------------------- choosing a pose
   const poseSel = document.getElementById("pose");
-  async function loadPoses(entry, root, modelName) {
-    poses = {}; poseSel.innerHTML = "";
+  /** The poses a model has (from its poser, or idle-looking animations), and which one to start on. */
+  async function posesFor(entry, root, modelName) {
+    const out = {};
     const files = new Map();     // animation file name -> parsed animations
     const getFile = async name => {
       if (files.has(name)) return files.get(name);
@@ -372,22 +378,28 @@ const View3D = (() => {
             const file = await getFile(m[1]), an = file[`animation.${m[1]}.${m[2]}`];
             if (an) list.push({ bones: an.bones || {}, length: an.animation_length || 0, loop: an.loop });
           }
-          poses[name] = { list, stand: (ps.poseTypes || []).some(x => x === "STAND" || x === "NONE") && !ps.isBattle };
+          out[name] = { list, stand: (ps.poseTypes || []).some(x => x === "STAND" || x === "NONE") && !ps.isBattle };
         }
       } catch { }
     }
-    if (!Object.keys(poses).length) {
+    if (!Object.keys(out).length) {
       // no poser: offer the idle-looking animations from a file named like the model
       const guess = modelName.replace(/_(male|female)$/, "");
       const file = await getFile(guess);
-      for (const [k, an] of Object.entries(file)) if (/idle|walk|sleep/.test(k)) poses[k.split(".").pop()] = { list: [{ bones: an.bones || {}, length: an.animation_length || 0, loop: an.loop }], stand: /ground_idle$/.test(k) };
+      for (const [k, an] of Object.entries(file)) if (/idle|walk|sleep/.test(k)) out[k.split(".").pop()] = { list: [{ bones: an.bones || {}, length: an.animation_length || 0, loop: an.loop }], stand: /ground_idle$/.test(k) };
     }
-    const names = Object.keys(poses);
-    const first = names.find(n => n === "standing") || names.find(n => poses[n].stand) || names[0];
-    for (const n of names) poseSel.append(new Option(n, n));
+    const names = Object.keys(out);
+    const first = names.find(n => n === "standing") || names.find(n => out[n].stand) || names[0];
+    return { poses: out, first };
+  }
+  async function loadPoses(entry, root, modelName) {
+    poseSel.innerHTML = "";
+    const r = await posesFor(entry, root, modelName);
+    poses = r.poses;
+    for (const n of Object.keys(poses)) poseSel.append(new Option(n, n));
     poseSel.append(new Option("still (no animation)", ""));
-    poseSel.value = first || "";
-    anims = first ? poses[first].list : [];
+    poseSel.value = r.first || "";
+    anims = r.first ? poses[r.first].list : [];
     t0 = performance.now();
   }
   poseSel.onchange = () => { anims = poseSel.value ? poses[poseSel.value].list : []; t0 = performance.now(); };
@@ -442,9 +454,131 @@ const View3D = (() => {
   }
   document.getElementById("recolourLayers").onchange = () => render();
 
+  // ---------------------------------------------------------------- pinned models
+  // Up to 5 other Pokémon shown small under the main view, each recoloured with its own version of the rules
+  // (its exceptions, type colours, and so on). They're drawn with one shared WebGL canvas, copied into each tile.
+  const MAX_PINS = 5, pins = [];
+  const pinBox = document.getElementById("pins"), pinBtn = document.getElementById("pinBtn");
+  const pr = (() => {                      // a second, off-screen renderer just for the pins
+    const c = document.createElement("canvas"), g = c.getContext("webgl", { antialias: true, premultipliedAlpha: false, preserveDrawingBuffer: true });
+    if (!g) return null;
+    const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); return s; };
+    const p = g.createProgram(); g.attachShader(p, sh(g.VERTEX_SHADER, VS)); g.attachShader(p, sh(g.FRAGMENT_SHADER, FS)); g.linkProgram(p);
+    const b = {}; for (const k of ["p", "uv", "n"]) b[k] = g.createBuffer();
+    const up = (tex, data, w, h) => {
+      g.bindTexture(g.TEXTURE_2D, tex); g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false);
+      g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, w, h, 0, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      for (const [k, val] of [[g.TEXTURE_MIN_FILTER, g.NEAREST], [g.TEXTURE_MAG_FILTER, g.NEAREST], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, k, val);
+    };
+    return { c, g, p, b, up };
+  })();
+  const origBytes = t => { const o = new Uint8ClampedArray(t.n * 4); for (let i = 0; i < t.n; i++) { o[i * 4] = t.r[i] * 255; o[i * 4 + 1] = t.g[i] * 255; o[i * 4 + 2] = t.b[i] * 255; o[i * 4 + 3] = t.a[i]; } return o; };
+
+  function savePins() { try { localStorage.setItem("fpl-pins", JSON.stringify(pins.map(p => p.path))); } catch { } }
+  function pinButton() {
+    pinBtn.disabled = !model || !state.path || pins.length >= MAX_PINS || pins.some(p => p.path === state.path);
+    pinBtn.title = pins.length >= MAX_PINS ? `You can pin up to ${MAX_PINS}` : "Pin this Pokémon under the main view";
+  }
+
+  async function addPin(path, quiet) {
+    if (!pr || !zip || pins.length >= MAX_PINS || pins.some(p => p.path === path)) return;
+    try {
+      await index();
+      const root = rootOf(path), entry = (idx.textures.get(keyOf(path)) || []).filter(e => !e.layer).sort((a, b) => a.aspects.length - b.aspects.length)[0];
+      if (!entry) { if (!quiet) status("Only textures with a model can be pinned."); return; }
+      const modelName = entry.model.split(":").pop().replace(/\.geo$/, "");
+      const mp = pickPath(idx.models.get(modelName), root); if (!mp) return;
+      const built = buildModel(await json(mp)), ps = await posesFor(entry, root, modelName);
+      const img = await image(path); if (!img) return;
+      const sp = await View3D.speciesOf(path), form = await View3D.formOf(path, sp), info = await View3D.speciesInfo(path);
+      const tex = new Texture(img.data, img.width, img.height, +document.getElementById("k").value);
+      const pin = { path, sp, form, info, tex, k: tex.k, model: built, anims: ps.first ? ps.poses[ps.first].list : [], layers: [],
+        tx: pr.g.createTexture(), orig: pr.g.createTexture(), t0: performance.now(), yaw: -0.55 };
+      pin.home = homeFor(built, pin.anims);
+      pr.up(pin.orig, origBytes(tex), tex.w, tex.h);
+      for (const l of entry.layers) {
+        let lp = pathOf(l.texture, root), li = await image(lp);
+        if (!li) { lp = pathOf(l.texture, ""); li = await image(lp); }
+        if (!li) continue;
+        const L = { img: li, lit: !l.emissive, tex: new Texture(li.data, li.width, li.height, tex.k, tex), tx: pr.g.createTexture(), orig: pr.g.createTexture() };
+        pr.up(L.orig, li.data, li.width, li.height); pin.layers.push(L);
+      }
+      // the tile
+      const name = typeof keyName === "function" ? keyName(form && !form.endsWith("/base") ? form : sp) : path.split("/").pop();
+      pin.el = el(`<div class="pin" title="Open ${name} in the main view"><canvas></canvas><div class="pinbar"><span>${name}</span><button title="Unpin">×</button></div></div>`);
+      pin.cv = pin.el.querySelector("canvas");
+      pin.el.onclick = e => { if (e.target.tagName !== "BUTTON") load(path); };
+      pin.el.querySelector("button").onclick = () => { pins.splice(pins.indexOf(pin), 1); pin.el.remove(); savePins(); pinButton(); };
+      pinBox.append(pin.el);
+      pins.push(pin); updatePin(pin); savePins(); pinButton();
+    } catch (e) { if (!quiet) status("Couldn't pin that: " + e.message); }
+  }
+
+  function updatePin(pin) {
+    const k = +document.getElementById("k").value;
+    if (pin.k !== k) { pin.tex.split(k); pin.k = k; for (const L of pin.layers) L.tex = new Texture(L.img.data, L.img.width, L.img.height, k, pin.tex); }
+    const rules = rulesFor(pin.sp, pin.form), ctx = { info: pin.info, tables: state.ctx.tables };
+    pr.up(pin.tx, applyRules(pin.tex, rules, ctx), pin.tex.w, pin.tex.h);
+    const on = document.getElementById("recolourLayers").checked;
+    for (const L of pin.layers) {
+      if (on) pr.up(L.tx, applyRules(L.tex, rules, ctx), L.img.width, L.img.height);
+      else pr.up(L.tx, L.img.data, L.img.width, L.img.height);
+    }
+  }
+  let pinTimer = 0;
+  function updatePins() {                      // after rule changes; held back a moment so dragging a slider stays smooth
+    clearTimeout(pinTimer);
+    pinTimer = setTimeout(() => { for (const p of pins) try { updatePin(p); } catch { } }, 120);
+  }
+
+  let lastPinDraw = performance.now();
+  function drawPins() {
+    if (!pr || !pins.length) return;
+    const now = performance.now(), dt = Math.min(0.1, (now - lastPinDraw) / 1000); lastPinDraw = now;
+    const { c, g, p, b } = pr, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (const pin of pins) {
+      const w = Math.max(32, Math.round(pin.cv.clientWidth * dpr)), h = Math.max(32, Math.round(pin.cv.clientHeight * dpr));
+      if (pin.cv.width !== w || pin.cv.height !== h) { pin.cv.width = w; pin.cv.height = h; }
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      pin.yaw += dt * 0.35;                    // a slow turn, so you see every side
+      const t = playing ? (now - pin.t0) / 1000 : 0;
+      const m = mesh(pin.model, pose(pin.model, pin.anims, t));
+      g.viewport(0, 0, w, h); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+      g.enable(g.DEPTH_TEST); g.disable(g.CULL_FACE); g.enable(g.BLEND); g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA);
+      g.useProgram(p);
+      for (const [k, arr, size] of [["p", m.P, 3], ["uv", m.U, 2], ["n", m.N, 3]]) {
+        const loc = g.getAttribLocation(p, k); g.bindBuffer(g.ARRAY_BUFFER, b[k]); g.bufferData(g.ARRAY_BUFFER, arr, g.DYNAMIC_DRAW);
+        g.enableVertexAttribArray(loc); g.vertexAttribPointer(loc, size, g.FLOAT, false, 0, 0);
+      }
+      const home = pin.home, pitch = 0.22, cp = Math.cos(pitch), dist = home.dist * 0.95;
+      const eye = [home.target[0] + Math.sin(pin.yaw) * cp * dist, home.target[1] + Math.sin(pitch) * dist, home.target[2] - Math.cos(pin.yaw) * cp * dist];
+      const vp = M4.mul(M4.persp(32 * D, w / h, Math.max(0.5, dist / 200), dist * 20), M4.look(eye, home.target, [0, 1, 0]));
+      g.uniformMatrix4fv(g.getUniformLocation(p, "vp"), false, vp);
+      g.activeTexture(g.TEXTURE0); g.uniform1i(g.getUniformLocation(p, "tex"), 0);
+      g.bindTexture(g.TEXTURE_2D, showOrig ? pin.orig : pin.tx); g.uniform1f(g.getUniformLocation(p, "lit"), 1);
+      g.drawArrays(g.TRIANGLES, 0, m.count);
+      g.depthFunc(g.LEQUAL);
+      for (const L of pin.layers) { g.uniform1f(g.getUniformLocation(p, "lit"), L.lit ? 1 : 0); g.bindTexture(g.TEXTURE_2D, showOrig ? L.orig : L.tx); g.drawArrays(g.TRIANGLES, 0, m.count); }
+      g.depthFunc(g.LESS);
+      const x = pin.cv.getContext("2d"); x.clearRect(0, 0, w, h); x.drawImage(c, 0, 0);
+    }
+  }
+  if (pinBtn) pinBtn.onclick = () => state.path && addPin(state.path);
+  async function restorePins() {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem("fpl-pins") || "[]"); } catch { }
+    for (const p of saved) if (zip && zip.names.includes(p)) await addPin(p, true);
+  }
+
   // ---------------------------------------------------------------- the outside
   return {
-    source(z) { zip = z; idx = null; speciesData = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar"); },
+    source(z) {
+      zip = z; idx = null; speciesData = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar");
+      pins.splice(0).forEach(p => p.el.remove());
+      if (z) restorePins(); pinButton();
+    },
+    /** Recolour the pinned models (after any rule change). */
+    refreshPins() { updatePins(); },
     /** Called when a texture is chosen. Finds its model and poses. */
     async show(path) {
       const my = ++token; model = null; layerTex = []; direct = null; haveTex = false; empty(true);
@@ -483,6 +617,7 @@ const View3D = (() => {
         model = built; frame(); empty(false);
         haveTex = !!state.result; if (state.result) render();
         info(`${modelName} · ${Object.keys(poses).length} poses`);
+        pinButton();
       } catch (e) { info("Couldn't build the model: " + e.message); }
     },
     /** Called whenever the recolour changes. */

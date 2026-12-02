@@ -17,6 +17,8 @@ Presets include Dusk, Main / second / accent, Silver + glow, Hue rotation, Chann
   `.minecraft/resourcepacks`, turn it on, and normal (non-shiny) Pokémon of those species show your colours.
 - **3D preview:** with the jar open, the Pokémon's real model is shown with your recolour on it, in any of its
   poses, with its animation. Drag to turn, scroll or pinch to zoom, and hold a button to compare with the original.
+- **Pin up to 5 other Pokémon** under the main 3D view to see how the same rules (and their own exceptions)
+  look on them. Click a pinned Pokémon, or a name in the Exceptions list, to open it.
 - **Works on phones** as well as computers.
 - **Per-Pokémon exceptions:** switch "Editing" to "just <Pokémon>" (or "just <one form>", like one Furfrou trim) and any change (a tolerance, a colour, a
   rule turned off, or a rule of its own) applies to that Pokémon only. Saved in the same rules file.
