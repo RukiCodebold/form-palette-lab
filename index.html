@@ -425,6 +425,30 @@ const PRESETS = {
     ...MAIN.slice(0, 6).map((c, g) => ({ ...newRule(), groups: [g + 1], untouched: true, colour: c }))],
   "Silver + glow": () => [{ ...newRule("glow"), vivid: true, colour: "#ff5290" },
     { ...newRule("gradient"), untouched: true, stops: [[0, "#1f1f2a"], [100, "#dce0f5"]] }],
+  // ---- seasonal: Christmas
+  "Candy Cane": () => [
+    { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
+    { ...newRule("glow"), label: "peppermint accents", vivid: true, tolerance: 15, colour: "#62e6a6", detail: 120 },
+    { ...newRule("gradient"), label: "candy stripes", untouched: true, stops: [[0, "#4a0810"], [20, "#b5172f"], [38, "#d7263d"], [39, "#fff3ef"], [60, "#ffffff"], [61, "#c91d36"], [82, "#e0334a"], [83, "#fff6f3"], [100, "#ffffff"]] },
+  ],
+  "Evergreen": () => [
+    { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
+    { ...newRule("glow"), label: "gold ornaments", vivid: true, tolerance: 25, colour: "#ffd257", detail: 110 },
+    { ...newRule(), label: "pine", groups: [1], untouched: true, colour: "#1e6e3c" },
+    { ...newRule(), label: "snow", groups: [2], untouched: true, colour: "#f3f0e8", shading: 60 },
+    { ...newRule("gradient"), label: "berries", untouched: true, stops: [[0, "#3d0a12"], [50, "#a81d2c"], [100, "#ea5a5e"]] },
+  ],
+  "Gingerbread": () => [
+    { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
+    { ...newRule("glow"), label: "gumdrops", vivid: true, tolerance: 15, colour: "#e8344a", detail: 110 },
+    { ...newRule(), label: "icing", bright: [84, 100], untouched: true, colour: "#fffaf2", shading: 35 },
+    { ...newRule("gradient"), label: "gingerbread", untouched: true, stops: [[0, "#3a1c0c"], [35, "#7e421d"], [70, "#bf7438"], [100, "#e9ac6a"]] },
+  ],
+  "Winter Frost": () => [
+    { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
+    { ...newRule("glow"), label: "holly berries", vivid: true, tolerance: 15, colour: "#e8213b", detail: 100 },
+    { ...newRule("gradient"), label: "ice and snow", untouched: true, stops: [[0, "#18243f"], [30, "#3f6fae"], [62, "#a9d2f5"], [85, "#e8f5ff"], [100, "#ffffff"]] },
+  ],
   "Hue rotation": () => [{ ...newRule("hue"), degrees: 150 }],
   "Channel swap": () => [{ ...newRule("channels"), order: "brg" }],
   "Negative": () => [newRule("invert")],
