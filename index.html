@@ -433,9 +433,9 @@ const PRESETS = {
   ],
   "Evergreen": () => [
     { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
-    { ...newRule(), label: "pine", groups: [1], untouched: true, colour: "#1e6e3c" },
-    { ...newRule(), label: "snow", groups: [2], untouched: true, colour: "#f3f0e8", shading: 60 },
-    { ...newRule("gradient"), label: "berries", untouched: true, stops: [[0, "#3d0a12"], [50, "#a81d2c"], [100, "#ea5a5e"]] },
+    { ...newRule(), label: "berry accents", vivid: true, tolerance: 10, untouched: true, colour: "#b3202e" },
+    { ...newRule(), label: "snow", bright: [85, 100], untouched: true, colour: "#f3f0e8", shading: 60 },
+    { ...newRule("gradient"), label: "pine", untouched: true, stops: [[0, "#0c361c"], [55, "#1e6e3c"], [100, "#4fa86a"]] },
   ],
   "Gingerbread": () => [
     { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
