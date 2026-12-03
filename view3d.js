@@ -279,6 +279,59 @@ const View3D = (() => {
     return { P: new Float32Array(P), U: new Float32Array(U), N: new Float32Array(N), count: P.length / 3 };
   }
 
+  // ---------------------------------------------------------------- which texture pixel sits where on the model
+  const CAT_RULES = [[/(^|_)ears?($|_|\d)/, "ears"], [/head|skull|face|jaw|mouth|eye|nose|snout|beak|muzzle|hair|horn|crest|brow|cheek|teeth|tongue|mane/, "head"],
+    [/neck/, "neck"], [/wing|feather/, "wings"], [/tail/, "tail"], [/arm|hand|shoulder|elbow|finger|claw|wrist/, "arms"],
+    [/leg|foot|feet|thigh|knee|toe|paw|shin|ankle|hoof/, "legs"], [/(^|_)fins?($|_|\d)|flipper/, "fins"],
+    [/body|torso|chest|belly|hip|pelvis|waist|spine|trunk|abdomen|back|stomach|root/, "body"]];
+  const CATS = ["head", "ears", "neck", "body", "arms", "legs", "tail", "wings", "fins"];
+  const mapCache = new Map();
+  /**
+   * For a model and a texture size: each pixel's body part (category bits and bone names), height on the model
+   * (0 at the feet, 1 at the top), and height in model pixels (for stripes). Uses the rest pose.
+   */
+  function whereMap(model, w, h) {
+    const key = w + "x" + h;
+    model.maps = model.maps || new Map();
+    if (model.maps.has(key)) return model.maps.get(key);
+    const n = w * h, mapped = new Uint8Array(n), cats = new Uint16Array(n), ysum = new Float32Array(n), ycnt = new Uint16Array(n), bones = Array.from({ length: n }, () => []);
+    const names = model.bones.map(b => b.name.toLowerCase());
+    const cat = new Map();
+    for (const b of model.bones) {
+      const nm = b.name.toLowerCase(), hit = CAT_RULES.find(([re]) => re.test(nm));
+      cat.set(b.name, hit ? hit[1] : (b.parent && cat.get(b.parent)) || "body");
+    }
+    const mats = pose(model, [], 0), sx = w / model.tw, sy = h / model.th;
+    let lo = Infinity, hi = -Infinity, present = 0;
+    model.bones.forEach((b, bi) => {
+      const bm = mats.get(b.name), cbit = 1 << CATS.indexOf(cat.get(b.name));
+      for (const c of b.cubes) {
+        const m = c.m ? M4.mul(bm, c.m) : bm;
+        for (const k in c.uvs) {
+          const [u0, v0, u1, v1] = c.uvs[k];
+          if (Math.abs(u1 - u0) < 1e-6 || Math.abs(v1 - v0) < 1e-6) continue;
+          const q = FACES[k].c(c.from, c.to).map(p => M4.pt(m, p));
+          const x0 = Math.max(0, Math.floor(Math.min(u0, u1) * sx)), x1 = Math.min(w, Math.ceil(Math.max(u0, u1) * sx));
+          const y0 = Math.max(0, Math.floor(Math.min(v0, v1) * sy)), y1 = Math.min(h, Math.ceil(Math.max(v0, v1) * sy));
+          for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+            const s = ((px + 0.5) / sx - u0) / (u1 - u0), t = ((py + 0.5) / sy - v0) / (v1 - v0);
+            if (s < 0 || s > 1 || t < 0 || t > 1) continue;
+            const yTop = q[0][1] + (q[1][1] - q[0][1]) * s, yBot = q[3][1] + (q[2][1] - q[3][1]) * s, y = yTop + (yBot - yTop) * t;
+            const i = py * w + px;
+            mapped[i] = 1; cats[i] |= cbit; ysum[i] += y; ycnt[i]++; present |= cbit;
+            if (!bones[i].includes(bi)) bones[i].push(bi);
+            lo = Math.min(lo, y); hi = Math.max(hi, y);
+          }
+        }
+      }
+    });
+    const yy = new Float32Array(n), hh = new Float32Array(n), span = Math.max(hi - lo, 1e-3);
+    for (let i = 0; i < n; i++) if (ycnt[i]) { yy[i] = ysum[i] / ycnt[i] - lo; hh[i] = yy[i] / span; }
+    const out = { mapped, cats, bones, names, y: yy, h: hh, present };
+    model.maps.set(key, out);
+    return out;
+  }
+
   // ---------------------------------------------------------------- WebGL
   const VS = `attribute vec3 p; attribute vec2 uv; attribute vec3 n; uniform mat4 vp; varying vec2 vUv; varying vec3 vN;
     void main(){ vUv = uv; vN = n; gl_Position = vp * vec4(p, 1.0); }`;
@@ -447,6 +500,7 @@ const View3D = (() => {
       if (!on || !state.tex) { upload(l.tx, l.img.data, l.img.width, l.img.height); continue; }
       if (l.texFor !== state.tex || l.k !== state.tex.k) {
         l.tex = new Texture(l.img.data, l.img.width, l.img.height, state.tex.k, state.tex); l.texFor = state.tex; l.k = state.tex.k;
+        if (model) l.tex.where = whereMap(model, l.img.width, l.img.height);
       }
       out.push({ layer: l, path: l.path, bytes: applyRules(l.tex, effective()), w: l.img.width, h: l.img.height });
     }
@@ -492,6 +546,7 @@ const View3D = (() => {
       const img = await image(path); if (!img) return;
       const sp = await View3D.speciesOf(path), form = await View3D.formOf(path, sp), info = await View3D.speciesInfo(path);
       const tex = new Texture(img.data, img.width, img.height, +document.getElementById("k").value);
+      tex.where = whereMap(built, tex.w, tex.h);
       const pin = { path, sp, form, info, tex, k: tex.k, model: built, anims: ps.first ? ps.poses[ps.first].list : [], layers: [],
         tx: pr.g.createTexture(), orig: pr.g.createTexture(), t0: performance.now(), yaw: -0.55 };
       pin.home = homeFor(built, pin.anims);
@@ -501,6 +556,7 @@ const View3D = (() => {
         if (!li) { lp = pathOf(l.texture, ""); li = await image(lp); }
         if (!li) continue;
         const L = { img: li, lit: !l.emissive, tex: new Texture(li.data, li.width, li.height, tex.k, tex), tx: pr.g.createTexture(), orig: pr.g.createTexture() };
+        L.tex.where = whereMap(built, li.width, li.height);
         pr.up(L.orig, li.data, li.width, li.height); pin.layers.push(L);
       }
       // the tile
@@ -516,7 +572,10 @@ const View3D = (() => {
 
   function updatePin(pin) {
     const k = +document.getElementById("k").value;
-    if (pin.k !== k) { pin.tex.split(k); pin.k = k; for (const L of pin.layers) L.tex = new Texture(L.img.data, L.img.width, L.img.height, k, pin.tex); }
+    if (pin.k !== k) {
+      pin.tex.split(k); pin.k = k;
+      for (const L of pin.layers) { L.tex = new Texture(L.img.data, L.img.width, L.img.height, k, pin.tex); L.tex.where = whereMap(pin.model, L.img.width, L.img.height); }
+    }
     const rules = rulesFor(pin.sp, pin.form), ctx = { info: pin.info, tables: state.ctx.tables };
     pr.up(pin.tx, applyRules(pin.tex, rules, ctx), pin.tex.w, pin.tex.h);
     const on = document.getElementById("recolourLayers").checked;
@@ -573,9 +632,21 @@ const View3D = (() => {
   // ---------------------------------------------------------------- the outside
   return {
     source(z) {
-      zip = z; idx = null; speciesData = null; model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar");
+      zip = z; idx = null; speciesData = null; mapCache.clear(); model = null; empty(true); info(z ? "" : "3D needs the Cobblemon jar");
       pins.splice(0).forEach(p => p.el.remove());
       if (z) restorePins(); pinButton();
+    },
+    /** The body-part map for a texture (for Batch to pack), or null if it has no model. */
+    async whereFor(path, w, h) {
+      if (!zip) return null;
+      try {
+        await index();
+        const root = rootOf(path), entry = (idx.textures.get(keyOf(path)) || []).sort((a, b) => (a.layer ? 1 : 0) - (b.layer ? 1 : 0) || a.aspects.length - b.aspects.length)[0];
+        if (!entry) return null;
+        const mp = pickPath(idx.models.get(entry.model.split(":").pop().replace(/\.geo$/, "")), root); if (!mp) return null;
+        if (!mapCache.has(mp)) mapCache.set(mp, buildModel(await json(mp)));
+        return whereMap(mapCache.get(mp), w, h);
+      } catch { return null; }
     },
     /** Recolour the pinned models (after any rule change). */
     refreshPins() { updatePins(); },
@@ -615,6 +686,9 @@ const View3D = (() => {
         }
         document.getElementById("layerCount").textContent = layerTex.length ? `(${layerTex.length})` : "(none)";
         model = built; frame(); empty(false);
+        if (state.tex) state.tex.where = whereMap(built, state.tex.w, state.tex.h);
+        for (const l of layerTex) if (l.tex) l.tex.where = whereMap(built, l.img.width, l.img.height);
+        drawEditor();
         haveTex = !!state.result; if (state.result) render();
         info(`${modelName} · ${Object.keys(poses).length} poses`);
         pinButton();

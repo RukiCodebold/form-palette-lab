@@ -41,6 +41,8 @@
   #tables .tbl { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 4px 8px; }
   #tables label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
   details summary { cursor: pointer; margin: 6px 0; }
+  .where { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 4px; }
+  .partchip { font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px 1px 4px; }
   .rules li .tag { color: var(--accent2); font-size: 12px; text-decoration: none; display: inline-block; }
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 6px 10px 8px; }
   fieldset { min-width: 0; }
@@ -416,7 +418,7 @@ function pickColour(hex, from, tex, ctx) {
 }
 
 function newRule(action = "paint") {
-  return { id: Math.random().toString(36).slice(2, 9), on: true, layer: "both", groups: [], vivid: false, tolerance: 0, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
+  return { id: Math.random().toString(36).slice(2, 9), on: true, layer: "both", parts: [], partName: "", height: [0, 100], stripes: 0, stripeSet: 0, groups: [], vivid: false, tolerance: 0, hue: [0, 360], any_hue: true, sat: [0, 100], bright: [0, 100], untouched: false,
     action, colour: "#5c8ce6", shading: 100, detail: 100, degrees: 120, amount: 50, order: "brg", stops: [[0, "#202040"], [100, "#f0f0ff"]], strength: 100 };
 }
 const PRESETS = {
@@ -434,7 +436,14 @@ const PRESETS = {
   "Evergreen": () => [
     { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
     { ...newRule(), label: "berry accents", vivid: true, tolerance: 10, untouched: true, colour: "#b3202e" },
-    { ...newRule(), label: "snow", bright: [85, 100], untouched: true, colour: "#f3f0e8", shading: 60 },
+    { ...newRule(), label: "snowy body", parts: ["body", "neck"], untouched: true, colour: "#f3f0e8", shading: 60 },
+    { ...newRule("gradient"), label: "pine", untouched: true, stops: [[0, "#0c361c"], [55, "#1e6e3c"], [100, "#4fa86a"]] },
+  ],
+  "Holiday Stripes": () => [
+    { ...newRule("keep"), label: "eyes and outlines", sat: [0, 40], bright: [0, 15] },
+    { ...newRule("gradient"), label: "leaves", partName: "leaf, leaves, bush, petal", stops: [[0, "#0c361c"], [55, "#1e6e3c"], [100, "#4fa86a"]] },
+    { ...newRule(), label: "red stripes", parts: ["body", "neck", "arms", "legs"], stripes: 2, untouched: true, colour: "#c41e3a" },
+    { ...newRule(), label: "white stripes", parts: ["body", "neck", "arms", "legs"], untouched: true, colour: "#f3f0e8", shading: 60 },
     { ...newRule("gradient"), label: "pine", untouched: true, stops: [[0, "#0c361c"], [55, "#1e6e3c"], [100, "#4fa86a"]] },
   ],
   "Gingerbread": () => [
@@ -462,6 +471,10 @@ function ruleText(r, i) {
   if (r.sat[0] !== 0 || r.sat[1] !== 100) who.push(`sat ${r.sat[0]}–${r.sat[1]}`);
   if (r.bright[0] !== 0 || r.bright[1] !== 100) who.push(`bright ${r.bright[0]}–${r.bright[1]}`);
   if ((r.groups.length || r.vivid) && r.tolerance > 0) who.push(`±${r.tolerance}%`);
+  if (r.parts && r.parts.length) who.push(r.parts.join("/"));
+  if (r.partName && r.partName.trim()) who.push(`parts named ${r.partName.trim()}`);
+  if (r.height && (r.height[0] > 0 || r.height[1] < 100)) who.push(`height ${r.height[0]}–${r.height[1]}%`);
+  if (r.stripes > 0) who.push(`stripes ${r.stripes}px${r.stripeSet ? " (B)" : ""}`);
   if (r.untouched) who.push("the rest");
   const where = r.layer === "glow" ? " [glowing layers]" : r.layer === "main" ? " [main only]" : "";
   let what = ACTIONS[r.action].split(" (")[0];
@@ -472,6 +485,23 @@ function ruleText(r, i) {
 }
 
 /** Which pixels a rule picks (indices), judged by how they originally looked. */
+// ---- where on the body: worked out from the 3D model (which texture pixels sit on which part, and how high)
+const PART_CATS = ["head", "ears", "neck", "body", "arms", "legs", "tail", "wings", "fins"];
+const usesWhere = r => (r.parts && r.parts.length) || (r.partName && r.partName.trim()) || (r.height && (r.height[0] > 0 || r.height[1] < 100)) || r.stripes > 0;
+function whereOk(tex, r, i) {
+  const W = tex.where;
+  if (!W || !W.mapped[i]) return false;
+  if (r.parts && r.parts.length && !r.parts.some(c => W.cats[i] & (1 << PART_CATS.indexOf(c)))) return false;
+  if (r.partName && r.partName.trim()) {
+    const words = r.partName.toLowerCase().split(",").map(x => x.trim()).filter(Boolean);
+    if (!W.bones[i].some(b => words.some(w => W.names[b].includes(w)))) return false;
+  }
+  const h = W.h[i] * 100;
+  if (r.height && (h < r.height[0] || h > r.height[1])) return false;
+  if (r.stripes > 0 && (((Math.floor(W.y[i] / r.stripes) % 2) + 2) % 2) !== (r.stripeSet ? 1 : 0)) return false;
+  return true;
+}
+
 function selection(tex, r, touched) {
   const out = [];
   const layer = r.layer || "both";
@@ -483,6 +513,7 @@ function selection(tex, r, touched) {
   // tolerance: also take pixels from other groups whose colour is close to a picked group's colour
   const tol = pick && pick.size && r.tolerance > 0 && tex.centres ? (r.tolerance / 100 * 0.8) ** 2 : 0;
   const near = tol ? [...pick].map(g => tex.centres[g]).filter(Boolean) : [];
+  const where = usesWhere(r);
   const [h0, h1] = r.hue;
   for (const i of tex.idx) {
     if (pick && !pick.has(tex.groups[i])) {
@@ -500,6 +531,7 @@ function selection(tex, r, touched) {
     const b = tex.bright[i] * 100;
     if (b < r.bright[0] || b > r.bright[1]) continue;
     if (r.untouched && touched[i]) continue;
+    if (where && !whereOk(tex, r, i)) continue;
     out.push(i);
   }
   return out;
@@ -1069,6 +1101,33 @@ function drawEditor() {
     return d;
   };
   who.append(rng("Hue (0–360)", "hue", 360, r.any_hue), rng("Saturation %", "sat", 100), rng("Brightness %", "bright", 100));
+  // where on the body
+  const W = state.tex && state.tex.where;
+  const loc = el(`<div class="where"><div class="row"><b>Where on the body</b> <span class="dim">${W ? "from the 3D model" : "needs the 3D model (open the Cobblemon jar)"}</span></div></div>`);
+  const chips = el(`<div class="row"></div>`);
+  const present = W ? PART_CATS.filter((c, k) => W.present & (1 << k)) : PART_CATS;
+  for (const c of PART_CATS) {
+    if (!present.includes(c) && !r.parts.includes(c)) continue;
+    const ch = el(`<label class="partchip${present.includes(c) ? "" : " dim"}"><input type="checkbox" ${r.parts.includes(c) ? "checked" : ""}> ${c}</label>`);
+    ch.querySelector("input").onchange = upd(e => { r.parts = e.target.checked ? [...new Set([...r.parts, c])] : r.parts.filter(x => x !== c); }, true);
+    chips.append(ch);
+  }
+  loc.append(chips);
+  const pn = el(`<div class="row">Parts named <input type="text" style="flex:1;min-width:120px" placeholder="optional, e.g. trunk, leaf (words in the model's part names)"></div>`);
+  pn.querySelector("input").value = r.partName || "";
+  pn.querySelector("input").onchange = upd(e => r.partName = e.target.value, true);
+  if (W) pn.title = "This model's parts: " + W.names.join(", ");
+  loc.append(pn, rng("Height %", "height", 100));
+  const st = el(`<div class="slider"><span title="Bands that alternate up the model's height, in model pixels (0 = off)">Stripes (px)</span><input type="range" min="0" max="8" value="${r.stripes || 0}"><span>${r.stripes || 0}</span></div>`);
+  st.querySelector("input").oninput = upd(e => { r.stripes = +e.target.value; st.lastChild.textContent = e.target.value; });
+  loc.append(st);
+  if (r.stripes > 0) {
+    const ss = el(`<div class="row">Which stripes <select><option value="0">A (every other, starting at the bottom)</option><option value="1">B (the ones in between)</option></select></div>`);
+    ss.querySelector("select").value = String(r.stripeSet || 0);
+    ss.querySelector("select").onchange = upd(e => r.stripeSet = +e.target.value, true);
+    loc.append(ss);
+  }
+  who.append(loc);
   ed.append(who);
 
   const what = el(`<fieldset><legend>does</legend></fieldset>`);
@@ -1217,11 +1276,13 @@ $("batchGo").onclick = async () => {
     status(`Recolouring ${s}…`);
     const img = await decode(await state.src.read(hit));
     const t = new Texture(img.data, img.width, img.height, +$("k").value);
+    t.where = await View3D.whereFor(hit, t.w, t.h);
     const hsp = await View3D.speciesOf(hit), rules = rulesFor(hsp, await View3D.formOf(hit, hsp)), ctx = { info: await View3D.speciesInfo(hit), tables: state.ctx.tables };
     state.pack.set(packPath(hit), await toPng(applyRules(t, rules, ctx), t.w, t.h)); done.push(s);
     if ($("recolourLayers").checked) for (const lp of await View3D.layerPaths(hit)) {
       const blob = await state.src.read(lp).catch(() => null); if (!blob) continue;
       const li = await decode(blob), lt = new Texture(li.data, li.width, li.height, t.k, t);
+      lt.where = await View3D.whereFor(hit, li.width, li.height);
       state.pack.set(packPath(lp), await toPng(applyRules(lt, rules, ctx), lt.w, lt.h));
     }
   }
@@ -1339,6 +1400,6 @@ drawTables();
 refresh();
 restoreJars();
 </script>
-<script src="view3d.js?v=20261201a"></script>
+<script src="view3d.js?v=20261202a"></script>
 </body>
 </html>

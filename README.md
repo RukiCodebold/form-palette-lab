@@ -17,6 +17,9 @@ Presets include Dusk, Main / second / accent, Silver + glow, Hue rotation, Chann
   `.minecraft/resourcepacks`, turn it on, and normal (non-shiny) Pokémon of those species show your colours.
 - **3D preview:** with the jar open, the Pokémon's real model is shown with your recolour on it, in any of its
   poses, with its animation. Drag to turn, scroll or pinch to zoom, and hold a button to compare with the original.
+- **Where on the body:** rules can pick pixels by body part (head, ears, neck, body, arms, legs, tail, wings,
+  fins, or words in the model's part names), by height on the model, or in stripes up the body. It's worked out
+  from the 3D model, so it needs the Cobblemon jar.
 - **Pin up to 5 other Pokémon** under the main 3D view to see how the same rules (and their own exceptions)
   look on them. Click a pinned Pokémon, or a name in the Exceptions list, to open it.
 - **Works on phones** as well as computers.
